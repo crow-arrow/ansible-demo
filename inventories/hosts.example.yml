@@ -1,0 +1,34 @@
+dev:
+  hosts:
+    vps:
+      ansible_host: 203.0.113.10
+      ansible_user: deploy
+
+prod:
+  hosts:
+    vps:
+      ansible_host: 203.0.113.20
+      ansible_user: deploy
+
+homelab:
+  hosts:
+    cloud:
+      ansible_user: deploy
+
+monitoring:
+  hosts:
+    cloud:
+      ansible_user: deploy
+      monitoring_proxy: true
+      monitoring_hostname: cloud
+      monitoring_host_role: main
+      monitoring_disks: /mnt/data
+      monitoring_url: ws://127.0.0.1:8787/ws
+    backup:
+      ansible_user: deploy
+      monitoring_proxy: false
+      monitoring_hostname: backup
+      monitoring_host_role: backup
+      monitoring_disks: /mnt/backup
+      monitoring_restic_repository: /mnt/backup/restic/app
+      monitoring_restic_no_password: "1"

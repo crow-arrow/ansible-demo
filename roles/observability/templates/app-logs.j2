@@ -1,0 +1,14 @@
+/var/log/apps/*.log {
+    daily
+    rotate 14
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0640 {{ deploy_user | default('deploy') }} {{ deploy_user | default('deploy') }}
+    sharedscripts
+    postrotate
+        systemctl reload pm2-{{ deploy_user | default('deploy') }}.service > /dev/null 2>&1 || true
+    endscript
+}
+

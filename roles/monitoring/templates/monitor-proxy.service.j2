@@ -1,0 +1,15 @@
+[Unit]
+Description=Monitoring proxy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory={{ monitoring_dest }}
+Environment=MONITOR_ENV_FILE={{ monitoring_dest }}/env/proxy.env
+ExecStart={{ monitoring_dest }}/bin/monitor-proxy
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,11 @@
+---
+- name: Deploy monitoring
+  hosts: monitoring
+  become: yes
+
+  vars_files:
+    - inventories/homelab/group_vars/vault.yml
+    - inventories/homelab/group_vars/monitoring.yml
+
+  roles:
+    - monitoring

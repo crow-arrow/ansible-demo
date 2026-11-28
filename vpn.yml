@@ -1,0 +1,17 @@
+---
+- name: VPN setup
+  hosts: homelab
+  gather_facts: false
+  become: yes
+  become_user: root
+
+  vars_files:
+    # - inventories/prod/group_vars/vault.yml
+    # - inventories/prod/group_vars/vpn.yml
+    - inventories/homelab/group_vars/vault.yml
+    - inventories/homelab/group_vars/vpn.yml
+
+  roles:
+    - docker
+    - ufw
+    - wireguard

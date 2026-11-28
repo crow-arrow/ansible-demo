@@ -1,0 +1,11 @@
+ufw_rules:
+  - { rule: "allow", port: "22", proto: "tcp" }
+  - { rule: "allow", name: "Nginx Full" }
+  - { rule: "allow", port: "51820", proto: "udp" }
+
+# AmneziaWG (wg-easy UI). Clients need AmneziaWG / Amnezia VPN, not stock WireGuard.
+wg_project_dir: /opt/wg
+wg_host: "vpn.example.com"
+wg_port_udp: 51820
+wg_ui_port: 51821
+wg_default_dns: "1.1.1.1, 8.8.8.8"

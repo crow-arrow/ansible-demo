@@ -1,0 +1,182 @@
+---
+- name: Assert monitoring token is provided
+  ansible.builtin.assert:
+    that:
+      - monitoring_token is defined
+      - monitoring_token | length >= 16
+    fail_msg: "Add monitoring_token to inventories/homelab/group_vars/vault.yml. It must be at least 16 characters."
+  no_log: true
+  tags: [monitoring]
+
+- name: Build the page on the controller
+  ansible.builtin.command: npm ci
+  args:
+    chdir: "{{ monitoring_src }}/ui"
+  environment:
+    PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:{{ lookup('env', 'PATH') }}"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  changed_when: true
+  tags: [monitoring]
+
+- name: Compile the page
+  ansible.builtin.command: npm run build
+  args:
+    chdir: "{{ monitoring_src }}/ui"
+  environment:
+    PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:{{ lookup('env', 'PATH') }}"
+  delegate_to: localhost
+  become: false
+  run_once: true
+  changed_when: true
+  tags: [monitoring]
+
+- name: Compile proxy and agent for Linux
+  ansible.builtin.command: go build -o bin/{{ item }} ./cmd/{{ item | regex_replace('^monitor-', '') }}
+  args:
+    chdir: "{{ monitoring_src }}"
+  environment:
+    PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:{{ lookup('env', 'PATH') }}"
+    GOOS: "{{ monitoring_goos }}"
+    GOARCH: "{{ monitoring_goarch }}"
+  loop:
+    - monitor-proxy
+    - monitor-agent
+  delegate_to: localhost
+  become: false
+  run_once: true
+  changed_when: true
+  tags: [monitoring]
+
+- name: Ensure install directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ monitoring_dest }}"
+    - "{{ monitoring_dest }}/bin"
+    - "{{ monitoring_dest }}/env"
+    - "{{ monitoring_dest }}/ui"
+  tags: [monitoring]
+
+- name: Copy the agent binary
+  ansible.builtin.copy:
+    src: "{{ monitoring_src }}/bin/monitor-agent"
+    dest: "{{ monitoring_dest }}/bin/monitor-agent"
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart monitor-agent
+  tags: [monitoring]
+
+- name: Copy the proxy binary
+  ansible.builtin.copy:
+    src: "{{ monitoring_src }}/bin/monitor-proxy"
+    dest: "{{ monitoring_dest }}/bin/monitor-proxy"
+    owner: root
+    group: root
+    mode: "0755"
+  when: monitoring_proxy | bool
+  notify: Restart monitor-proxy
+  tags: [monitoring]
+
+- name: Copy the built page
+  ansible.builtin.copy:
+    src: "{{ monitoring_src }}/ui/dist/"
+    dest: "{{ monitoring_dest }}/ui/dist/"
+    owner: root
+    group: root
+    mode: "0644"
+  when: monitoring_proxy | bool
+  notify: Restart monitor-proxy
+  tags: [monitoring]
+
+- name: Write the agent environment file
+  ansible.builtin.template:
+    src: agent.env.j2
+    dest: "{{ monitoring_dest }}/env/agent.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart monitor-agent
+  tags: [monitoring]
+
+- name: Write the proxy environment file
+  ansible.builtin.template:
+    src: proxy.env.j2
+    dest: "{{ monitoring_dest }}/env/proxy.env"
+    owner: root
+    group: root
+    mode: "0600"
+  when: monitoring_proxy | bool
+  no_log: true
+  notify: Restart monitor-proxy
+  tags: [monitoring]
+
+- name: Install the agent service
+  ansible.builtin.template:
+    src: monitor-agent.service.j2
+    dest: /etc/systemd/system/monitor-agent.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart monitor-agent
+  tags: [monitoring]
+
+- name: Install the proxy service
+  ansible.builtin.template:
+    src: monitor-proxy.service.j2
+    dest: /etc/systemd/system/monitor-proxy.service
+    owner: root
+    group: root
+    mode: "0644"
+  when: monitoring_proxy | bool
+  notify: Restart monitor-proxy
+  tags: [monitoring]
+
+- name: Allow the monitoring port through ufw
+  ansible.builtin.command: "ufw allow {{ monitoring_port }}/tcp"
+  when:
+    - monitoring_proxy | bool
+    - monitoring_ufw_allow | bool
+  changed_when: false
+  tags: [monitoring]
+
+- name: Enable and start the proxy
+  ansible.builtin.systemd:
+    name: monitor-proxy
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: monitoring_proxy | bool
+  tags: [monitoring]
+
+- name: Enable and start the agent
+  ansible.builtin.systemd:
+    name: monitor-agent
+    enabled: true
+    state: started
+    daemon_reload: true
+  tags: [monitoring]
+
+- name: Apply service restarts
+  ansible.builtin.meta: flush_handlers
+  tags: [monitoring]
+
+- name: Check the proxy health endpoint
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ monitoring_port }}/health"
+    return_content: true
+  register: monitoring_health
+  until: monitoring_health.status == 200
+  retries: 5
+  delay: 1
+  when:
+    - monitoring_proxy | bool
+    - not ansible_check_mode
+  tags: [monitoring]

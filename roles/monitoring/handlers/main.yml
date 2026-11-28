@@ -1,0 +1,12 @@
+---
+- name: Restart monitor-proxy
+  ansible.builtin.systemd:
+    name: monitor-proxy
+    state: restarted
+    daemon_reload: true
+
+- name: Restart monitor-agent
+  ansible.builtin.systemd:
+    name: monitor-agent
+    state: restarted
+    daemon_reload: true

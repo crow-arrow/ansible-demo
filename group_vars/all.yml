@@ -1,0 +1,58 @@
+---
+# Deploy user configuration
+deploy_user: affiliate
+# Path to SSH public key (will be expanded with expanduser)
+# IMPORTANT: Make sure this file exists before running with lockdown_ssh: true
+deploy_pubkey_path: "~/.ssh/id_rsa.pub"
+
+# Security settings
+# WARNING: Set lockdown_ssh to true only after verifying SSH key is correctly added
+# When true: disables password auth, enforces key-only authentication
+# When false: allows password auth (less secure, but safer for initial setup)
+lockdown_ssh: false
+enable_ufw: true
+enable_fail2ban: true
+
+# Timezone
+timezone: UTC
+
+# Node.js version
+nodejs_version: "20.x"
+
+# SSL configuration
+certbot_email: admin@example.com
+
+# Firewall configuration
+firewall_allowed_ports:
+  - "22/tcp"
+  - "80/tcp"
+  - "443/tcp"
+
+# Base packages
+base_packages:
+  - curl
+  - wget
+  - git
+  - vim
+  - htop
+  - ufw
+  - fail2ban
+  - unattended-upgrades
+
+# SSH configuration
+ssh_password_auth: "no"
+
+# Sysctl parameters
+sysctl_params:
+  - key: net.ipv4.ip_forward
+    value: "0"
+  - key: net.ipv4.conf.all.send_redirects
+    value: "0"
+  - key: net.ipv4.conf.default.send_redirects
+    value: "0"
+
+# Optional: Observability defaults
+install_node_exporter: false
+journald_max_use: "500M"
+journald_keep_free: "200M"
+

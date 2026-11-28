@@ -1,0 +1,11 @@
+---
+- name: restart systemd-journald
+  systemd:
+    name: systemd-journald
+    state: restarted
+
+- name: restart node-exporter
+  systemd:
+    name: node-exporter
+    state: restarted
+

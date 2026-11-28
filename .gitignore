@@ -1,0 +1,8 @@
+# Local inventory and secrets. Start from the *.example.yml files.
+inventories/hosts.yml
+inventories/**/vault.yml
+inventories/**/group_vars/*.yml
+!inventories/**/group_vars/*.example.yml
+
+.vault_pass
+*.retry

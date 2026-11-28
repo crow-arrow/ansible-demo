@@ -1,0 +1,11 @@
+---
+# Node.js version to install
+nodejs_version: "20.x"
+
+# NodeSource repository URL
+nodesource_repo_url: "https://deb.nodesource.com/gpgkey/nodesource.gpg.key"
+
+# PM2 user for startup
+pm2_user: "{{ deploy_user | default('deploy') }}"
+pm2_home: "/home/{{ pm2_user }}"
+

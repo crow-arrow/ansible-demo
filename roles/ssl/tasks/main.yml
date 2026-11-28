@@ -1,0 +1,44 @@
+---
+- name: Install Certbot
+  apt:
+    name:
+      - certbot
+      - python3-certbot-nginx
+    state: present
+    update_cache: yes
+  when: ansible_os_family == "Debian"
+
+- name: Create webroot directory for ACME challenge
+  file:
+    path: /var/www/html
+    state: directory
+    owner: www-data
+    group: www-data
+    mode: '0755'
+
+- name: Obtain SSL certificates for domains
+  command: >
+    certbot certonly
+    --nginx
+    --non-interactive
+    --agree-tos
+    --email {{ certbot_email }}
+    --domains {{ item.domain }}
+    --keep-until-expiring
+  register: certbot_result
+  loop: "{{ ssl_domains }}"
+  changed_when: "'Congratulations' in certbot_result.stdout or 'Certificate not yet due for renewal' in certbot_result.stdout"
+  failed_when: certbot_result.rc != 0 and 'Certificate not yet due for renewal' not in certbot_result.stdout
+
+- name: Setup Certbot auto-renewal timer
+  systemd:
+    name: certbot.timer
+    enabled: yes
+    state: started
+
+- name: Test Certbot renewal
+  command: certbot renew --dry-run
+  register: certbot_test
+  changed_when: false
+  failed_when: certbot_test.rc != 0
+

@@ -1,0 +1,24 @@
+---
+monitoring_src: /path/to/monitoring
+monitoring_dest: /opt/monitoring
+
+monitoring_proxy: false
+monitoring_proxy_host: 127.0.0.1
+monitoring_bind: 0.0.0.0
+monitoring_port: 8787
+monitoring_stale_seconds: 20
+
+monitoring_hostname: "{{ inventory_hostname }}"
+monitoring_host_role: ""
+monitoring_disks: ""
+monitoring_url: "ws://{{ monitoring_proxy_host }}:{{ monitoring_port }}/ws"
+monitoring_interval: 5
+monitoring_snapshot_interval: 60
+monitoring_backup_unit: immich-backup
+monitoring_backup_log: /var/log/immich-backup.log
+monitoring_restic_repository: ""
+monitoring_restic_no_password: "1"
+
+monitoring_goos: linux
+monitoring_goarch: amd64
+monitoring_ufw_allow: true

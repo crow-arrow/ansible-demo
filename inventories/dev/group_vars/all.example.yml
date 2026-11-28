@@ -1,0 +1,14 @@
+---
+nginx_sites:
+  - name: dev.example.com
+    domain: dev.example.com
+    port: 3003
+
+ssl_domains:
+  - domain: dev.example.com
+
+app_directories:
+  - /var/www/dev.example.com
+
+journald_max_use: "500M"
+journald_keep_free: "200M"

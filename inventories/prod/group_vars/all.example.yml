@@ -1,0 +1,14 @@
+---
+nginx_sites:
+  - name: app.example.com
+    domain: app.example.com
+    port: 3002
+
+ssl_domains:
+  - domain: app.example.com
+
+app_directories:
+  - /var/www/app.example.com
+
+journald_max_use: "1G"
+journald_keep_free: "500M"

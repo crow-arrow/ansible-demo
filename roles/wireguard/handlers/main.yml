@@ -1,0 +1,7 @@
+- name: Restart wg-easy
+  community.docker.docker_compose_v2:
+    project_src: "{{ wg_project_dir }}"
+    state: present
+    pull: missing
+    recreate: always
+  no_log: true

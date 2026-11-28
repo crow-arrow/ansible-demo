@@ -1,0 +1,28 @@
+---
+# AmneziaWG (wg-easy UI) role defaults
+
+wg_project_dir: /opt/wg
+wg_host: ""
+wg_port_udp: 51820
+wg_ui_port: 51821
+wg_default_dns: "1.1.1.1, 8.8.8.8"
+wg_mtu: 1280
+wg_allowed_ips: "0.0.0.0/0"
+wg_device: eth0
+wg_persistent_keepalive: 25
+
+# Fixed bcrypt salt so the UI hash stays idempotent across deploys.
+# Must be exactly 22 characters from [./A-Za-z0-9].
+wg_bcrypt_salt: "ExampleSaltValue000001"
+
+# Placeholders only. Set unique H1–H4 in private group vars before a real deploy.
+# H1–H4 must be unique and not 1–4 (those are vanilla WireGuard).
+wg_jc: 5
+wg_jmin: 50
+wg_jmax: 1000
+wg_s1: 68
+wg_s2: 136
+wg_h1: 100000001
+wg_h2: 100000002
+wg_h3: 100000003
+wg_h4: 100000004

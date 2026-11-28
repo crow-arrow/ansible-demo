@@ -1,0 +1,231 @@
+---
+- name: Update package cache
+  apt:
+    update_cache: yes
+    cache_valid_time: 3600
+  when: ansible_os_family == "Debian"
+  tags: [updates, packages]
+
+- name: Upgrade system packages
+  apt:
+    upgrade: dist
+    autoremove: yes
+    autoclean: yes
+  when: ansible_os_family == "Debian"
+  tags: [updates, packages]
+
+- name: Install essential packages
+  apt:
+    name: "{{ base_packages | default(['curl', 'wget', 'git', 'vim', 'htop', 'ufw', 'fail2ban', 'unattended-upgrades']) }}"
+    state: present
+  when: ansible_os_family == "Debian"
+  tags: [packages]
+
+- name: Create deploy user
+  user:
+    name: "{{ deploy_user | default('deploy') }}"
+    shell: /bin/bash
+    groups: sudo
+    append: yes
+    create_home: yes
+    state: present
+  tags: [user, security]
+
+- name: Configure sudo without password for deploy user
+  lineinfile:
+    path: "/etc/sudoers.d/{{ deploy_user | default('deploy') }}"
+    line: "{{ deploy_user | default('deploy') }} ALL=(ALL) NOPASSWD: ALL"
+    create: yes
+    validate: 'visudo -cf %s'
+  tags: [user, security]
+
+- name: Create .ssh directory for deploy user
+  file:
+    path: "/home/{{ deploy_user | default('deploy') }}/.ssh"
+    state: directory
+    owner: "{{ deploy_user | default('deploy') }}"
+    group: "{{ deploy_user | default('deploy') }}"
+    mode: '0700'
+  tags: [user, ssh, security]
+
+- name: Expand SSH public key path
+  set_fact:
+    deploy_pubkey_expanded: "{{ deploy_pubkey_path | expanduser }}"
+  when: deploy_pubkey_path is defined
+  tags: [ssh, security]
+
+- name: Check if SSH public key file exists
+  stat:
+    path: "{{ deploy_pubkey_expanded }}"
+  register: ssh_key_file
+  when: deploy_pubkey_path is defined
+  failed_when: false
+  tags: [ssh, security]
+
+- name: Add SSH key for {{ deploy_user }} user
+  authorized_key:
+    user: "{{ deploy_user }}"
+    key: "{{ lookup('file', deploy_pubkey_expanded) }}"
+    state: present
+    exclusive: yes
+  when: 
+    - deploy_pubkey_path is defined
+    - ssh_key_file.stat.exists | default(false)
+  register: ssh_key_added
+  tags: [ssh, security]
+
+- name: Fail if SSH key was not added and lockdown is enabled
+  fail:
+    msg: "SSH key file not found at {{ deploy_pubkey_expanded }}. Cannot enable SSH lockdown without SSH key."
+  when:
+    - lockdown_ssh | default(false) | bool
+    - not (ssh_key_file.stat.exists | default(false))
+  tags: [ssh, security]
+
+- name: Disable root login via SSH
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?PermitRootLogin'
+    line: 'PermitRootLogin no'
+    backup: yes
+  notify: restart sshd
+  tags: [ssh, security]
+
+- name: Configure SSH password authentication
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?PasswordAuthentication'
+    line: "PasswordAuthentication {{ 'no' if (lockdown_ssh | default(false) | bool) else (ssh_password_auth | default('no')) }}"
+    backup: yes
+  notify: restart sshd
+  tags: [ssh, security]
+
+- name: Configure SSH max auth tries
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?MaxAuthTries'
+    line: 'MaxAuthTries 3'
+    backup: yes
+  notify: restart sshd
+  tags: [ssh, security]
+
+- name: Configure SSH to use only key-based authentication when locked down
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?PubkeyAuthentication'
+    line: 'PubkeyAuthentication yes'
+    backup: yes
+  when: lockdown_ssh | default(false) | bool
+  notify: restart sshd
+  tags: [ssh, security]
+
+- name: Configure SSH to disable empty passwords
+  lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?PermitEmptyPasswords'
+    line: 'PermitEmptyPasswords no'
+    backup: yes
+  notify: restart sshd
+  tags: [ssh, security]
+
+- name: Set timezone
+  timezone:
+    name: "{{ timezone | default('UTC') }}"
+  tags: [system]
+
+- name: Configure sysctl parameters
+  sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value }}"
+    state: present
+    sysctl_set: yes
+    reload: yes
+  loop: "{{ sysctl_params | default([
+    {'key': 'net.ipv4.ip_forward', 'value': '0'},
+    {'key': 'net.ipv4.conf.all.send_redirects', 'value': '0'},
+    {'key': 'net.ipv4.conf.default.send_redirects', 'value': '0'},
+    {'key': 'net.ipv4.conf.all.accept_redirects', 'value': '0'},
+    {'key': 'net.ipv4.conf.default.accept_redirects', 'value': '0'}
+  ]) }}"
+  tags: [sysctl, security]
+
+- name: Configure unattended upgrades
+  template:
+    src: 50unattended-upgrades.j2
+    dest: /etc/apt/apt.conf.d/50unattended-upgrades
+    owner: root
+    group: root
+    mode: '0644'
+  when: ansible_os_family == "Debian"
+  tags: [updates, security]
+
+- name: Enable automatic updates
+  lineinfile:
+    path: /etc/apt/apt.conf.d/20auto-upgrades
+    regexp: '^APT::Periodic::Update-Package-Lists'
+    line: 'APT::Periodic::Update-Package-Lists "1";'
+    create: yes
+  when: ansible_os_family == "Debian"
+  tags: [updates]
+
+- name: Enable automatic security upgrades
+  lineinfile:
+    path: /etc/apt/apt.conf.d/20auto-upgrades
+    regexp: '^APT::Periodic::Unattended-Upgrade'
+    line: 'APT::Periodic::Unattended-Upgrade "1";'
+    create: yes
+  when: ansible_os_family == "Debian"
+  tags: [updates, security]
+
+- name: Ensure SSH port is allowed before enabling firewall
+  ufw:
+    rule: allow
+    port: 22
+    proto: tcp
+  when: enable_ufw | default(true)
+  tags: [firewall, security]
+
+- name: Set default firewall policy (before allowing other ports)
+  ufw:
+    direction: "{{ item.direction }}"
+    policy: "{{ item.policy }}"
+  loop:
+    - { direction: 'incoming', policy: 'deny' }
+    - { direction: 'outgoing', policy: 'allow' }
+  when: enable_ufw | default(true)
+  tags: [firewall, security]
+
+- name: Allow ports in firewall
+  ufw:
+    rule: allow
+    port: "{{ item.split('/')[0] }}"
+    proto: "{{ item.split('/')[1] }}"
+  loop: "{{ firewall_allowed_ports | default(['22/tcp', '80/tcp', '443/tcp']) }}"
+  when: enable_ufw | default(true)
+  tags: [firewall, security]
+
+- name: Enable firewall
+  ufw:
+    state: enabled
+  when: enable_ufw | default(true)
+  tags: [firewall, security]
+
+- name: Configure fail2ban
+  template:
+    src: jail.local.j2
+    dest: /etc/fail2ban/jail.local
+    owner: root
+    group: root
+    mode: '0644'
+  notify: restart fail2ban
+  when: enable_fail2ban | default(true)
+  tags: [fail2ban, security]
+
+- name: Start and enable fail2ban
+  systemd:
+    name: fail2ban
+    state: started
+    enabled: yes
+  when: enable_fail2ban | default(true)
+  tags: [fail2ban, security]
+

@@ -1,0 +1,17 @@
+[Unit]
+Description=Monitoring agent
+After=network-online.target{% if monitoring_proxy | bool %} monitor-proxy.service{% endif %}
+
+Wants=network-online.target{% if monitoring_proxy | bool %} monitor-proxy.service{% endif %}
+
+
+[Service]
+Type=simple
+WorkingDirectory={{ monitoring_dest }}
+Environment=MONITOR_ENV_FILE={{ monitoring_dest }}/env/agent.env
+ExecStart={{ monitoring_dest }}/bin/monitor-agent
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

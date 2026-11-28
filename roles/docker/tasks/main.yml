@@ -1,0 +1,37 @@
+---
+- name: Install prerequisites
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - gnupg
+      - lsb-release
+    state: present
+    update_cache: true
+  tags: [docker, vpn]
+
+- name: Install Docker using official convenience script (idempotent-ish)
+  ansible.builtin.shell: |
+    set -e
+    if ! command -v docker >/dev/null 2>&1; then
+      curl -fsSL https://get.docker.com | sh
+    fi
+  args:
+    executable: /bin/bash
+  tags: [docker, vpn]
+
+- name: Ensure docker service is enabled and started
+  ansible.builtin.service:
+    name: docker
+    enabled: true
+    state: started
+  tags: [docker, vpn]
+
+- name: Ensure user is in docker group (optional convenience)
+  ansible.builtin.user:
+    name: "{{ deploy_user | default(ansible_user) }}"
+    groups: docker
+    append: true
+  ignore_errors: true
+  when: deploy_user is defined or ansible_user is defined
+  tags: [docker, vpn]

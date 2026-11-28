@@ -1,0 +1,4 @@
+---
+# Copy to vault.yml, replace the placeholder, then:
+#   ansible-vault encrypt inventories/prod/group_vars/vault.yml
+wg_password: "replace-with-at-least-12-characters"

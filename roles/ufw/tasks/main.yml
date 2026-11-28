@@ -1,0 +1,43 @@
+---
+- name: Install ufw
+  ansible.builtin.apt:
+    name: ufw
+    state: present
+    update_cache: true
+  tags: [ufw, firewall, vpn]
+
+- name: Set default incoming policy
+  ansible.builtin.command: "ufw default {{ ufw_default_incoming }} incoming"
+  changed_when: false
+  tags: [ufw, firewall, vpn]
+
+- name: Set default outgoing policy
+  ansible.builtin.command: "ufw default {{ ufw_default_outgoing }} outgoing"
+  changed_when: false
+  tags: [ufw, firewall, vpn]
+
+- name: Apply UFW rules
+  ansible.builtin.command: >-
+    ufw {{ item.rule }}
+    {% if item.name is defined %}"{{ item.name }}"{% endif %}
+    {% if item.port is defined %}{{ item.port }}{% if item.proto is defined %}/{{ item.proto }}{% endif %}{% endif %}
+  loop: "{{ ufw_rules }}"
+  changed_when: false
+  tags: [ufw, firewall, vpn]
+
+- name: Enable ufw
+  ansible.builtin.command: "ufw --force enable"
+  when: ufw_enable
+  changed_when: false
+  tags: [ufw, firewall, vpn]
+
+- name: Show ufw status
+  ansible.builtin.command: "ufw status"
+  register: ufw_status
+  changed_when: false
+  tags: [ufw, firewall, vpn]
+
+- name: Print ufw status
+  ansible.builtin.debug:
+    var: ufw_status.stdout_lines
+  tags: [ufw, firewall, vpn]

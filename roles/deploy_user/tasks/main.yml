@@ -1,0 +1,26 @@
+---
+- name: Create application directories
+  file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ deploy_user | default('deploy') }}"
+    group: "{{ deploy_user | default('deploy') }}"
+    mode: '0755'
+  loop: "{{ app_directories | default(['/var/www/app.example.com']) }}"
+
+- name: Create logs directory
+  file:
+    path: /var/log/apps
+    state: directory
+    owner: "{{ deploy_user | default('deploy') }}"
+    group: "{{ deploy_user | default('deploy') }}"
+    mode: '0755'
+
+- name: Create PM2 ecosystem file directory
+  file:
+    path: "/home/{{ deploy_user | default('deploy') }}/.pm2"
+    state: directory
+    owner: "{{ deploy_user | default('deploy') }}"
+    group: "{{ deploy_user | default('deploy') }}"
+    mode: '0755'
+

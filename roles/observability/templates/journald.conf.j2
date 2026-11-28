@@ -1,0 +1,6 @@
+[Journal]
+SystemMaxUse={{ journald_max_use | default('500M') }}
+SystemKeepFree={{ journald_keep_free | default('200M') }}
+SystemMaxFileSize={{ journald_max_file_size | default('50M') }}
+MaxRetentionSec={{ journald_max_retention | default('1month') }}
+

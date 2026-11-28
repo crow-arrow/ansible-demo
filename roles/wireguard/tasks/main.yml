@@ -1,0 +1,97 @@
+---
+- name: Assert wg_password is provided
+  ansible.builtin.assert:
+    that:
+      - wg_password is defined
+      - wg_password | length >= 12
+    fail_msg: "wg_password must be defined in vault and be at least 12 chars."
+  no_log: true
+  tags: [wireguard, vpn]
+
+- name: Ensure project directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: amal
+    group: deployers
+    mode: "0755"
+  loop:
+    - "{{ wg_project_dir }}"
+    - "{{ wg_project_dir }}/config"
+  tags: [wireguard, vpn]
+
+- name: Write .env
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ wg_project_dir }}/.env"
+    owner: amal
+    group: deployers
+    mode: "0600"
+  register: wg_env
+  no_log: true
+  tags: [wireguard, vpn]
+
+- name: Write docker-compose.yml
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ wg_project_dir }}/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  register: wg_compose
+  tags: [wireguard, vpn]
+
+# ВАЖНО: compose_apply выполняется ТОЛЬКО если что-то изменилось
+- name: Apply compose only when config changed
+  community.docker.docker_compose_v2:
+    project_src: "{{ wg_project_dir }}"
+    state: present
+    pull: missing
+    recreate: auto
+  when: wg_env.changed or wg_compose.changed
+  register: wg_apply
+  no_log: true
+  tags: [wireguard, vpn]
+
+# Если ничего не менялось — не трогаем контейнер, но гарантируем, что он есть
+- name: Ensure service is present (no-op if already running)
+  community.docker.docker_compose_v2:
+    project_src: "{{ wg_project_dir }}"
+    state: present
+    pull: missing
+    recreate: never
+  when: not (wg_env.changed or wg_compose.changed)
+  no_log: true
+  tags: [wireguard, vpn]
+
+# Мини-проверка: UI слушает только 127.0.0.1 (только если контейнер запущен)
+- name: Check if wg-easy container is running
+  ansible.builtin.shell: |
+    docker ps --filter "name=wg-easy" --format "{{ '{{' }}.Names{{ '}}' }}" | grep -q "^wg-easy$"
+  register: wg_container_running
+  changed_when: false
+  failed_when: false
+  tags: [wireguard, vpn, check]
+
+- name: Check wg-easy UI is bound to localhost only
+  ansible.builtin.shell: |
+    set -e
+    ss -lnt | awk '$4 ~ /:{{ wg_ui_port }}$/ {print $4}' | head -n1
+  args:
+    executable: /bin/bash
+  register: wg_ui_bind
+  changed_when: false
+  when: wg_container_running.rc == 0
+  failed_when: false
+  tags: [wireguard, vpn, check]
+
+- name: Assert UI is localhost-only
+  ansible.builtin.assert:
+    that:
+      - wg_container_running.rc == 0
+      - "'127.0.0.1:{{ wg_ui_port }}' in wg_ui_bind.stdout | default('')"
+    fail_msg: "wg-easy UI does not appear to be bound to 127.0.0.1:{{ wg_ui_port }}. Check compose ports mapping or ensure container is running."
+  when: 
+    - wg_container_running.rc == 0
+    - not ansible_check_mode
+  tags: [wireguard, vpn, check]
