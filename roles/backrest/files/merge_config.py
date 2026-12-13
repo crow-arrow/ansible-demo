@@ -31,6 +31,10 @@ def norm(value):
             item = norm(value[key])
             if is_default(item):
                 continue
+            # Backrest sorts environment variables when it saves the config.
+            # Their order means nothing.
+            if key == "env" and isinstance(item, list):
+                item = sorted(item, key=str)
             cleaned[key] = item
         return cleaned
     if isinstance(value, list):
