@@ -1,0 +1,135 @@
+---
+# Fetch hub public KEY + universal TOKEN via API.
+# On an agent-only host the API calls run on the hub host (beszel_hub_host),
+# where beszel_api_url points at the hub on localhost.
+# Every task that touches credentials uses no_log. Failure messages stay generic.
+
+- name: Decide whether API registration is required
+  ansible.builtin.set_fact:
+    beszel_register_via_api: "{{ (beszel_agent_token | length == 0) or (beszel_agent_key | length == 0) }}"
+  no_log: true
+
+- name: Assert auto-register is enabled when credentials are missing
+  ansible.builtin.assert:
+    that:
+      - beszel_agent_auto_register | bool
+    fail_msg: >-
+      Agent TOKEN/KEY are empty and beszel_agent_auto_register is false.
+      Provide vault_beszel_agent_token/key or enable auto-register.
+  when: beszel_register_via_api | bool
+  no_log: true
+
+- name: Authenticate to Beszel hub as user
+  delegate_to: "{{ beszel_hub_host | default(inventory_hostname, true) }}"
+  ansible.builtin.uri:
+    url: "{{ beszel_api_url }}/api/collections/users/auth-with-password"
+    method: POST
+    body_format: json
+    body:
+      identity: "{{ beszel_user_email }}"
+      password: "{{ beszel_user_password }}"
+    status_code: [200]
+    return_content: true
+  register: beszel_auth
+  failed_when: false
+  no_log: true
+  retries: "{{ beszel_hub_ready_retries }}"
+  delay: "{{ beszel_hub_ready_delay }}"
+  until: beszel_auth.status | default(0) == 200
+  when: beszel_register_via_api | bool
+
+- name: Assert hub user authentication succeeded
+  ansible.builtin.assert:
+    that:
+      - beszel_auth.status | default(0) == 200
+      - (beszel_auth.json.token | default('') | length) > 0
+    fail_msg: >-
+      Beszel hub authentication failed. Check vault email/password and that
+      the admin user exists (USER_EMAIL/USER_PASSWORD on first hub boot).
+  when: beszel_register_via_api | bool
+  no_log: true
+
+- name: Fetch hub public key
+  delegate_to: "{{ beszel_hub_host | default(inventory_hostname, true) }}"
+  ansible.builtin.uri:
+    url: "{{ beszel_api_url }}/api/beszel/getkey"
+    method: GET
+    headers:
+      Authorization: "{{ beszel_auth.json.token }}"
+    status_code: [200]
+    return_content: true
+  register: beszel_getkey
+  failed_when: false
+  no_log: true
+  when: beszel_register_via_api | bool
+
+- name: Assert hub public key was returned
+  ansible.builtin.assert:
+    that:
+      - beszel_getkey.status | default(0) == 200
+      - (beszel_getkey.json.key | default('') | length) > 0
+    fail_msg: "Failed to fetch Beszel hub public key from /api/beszel/getkey."
+  when: beszel_register_via_api | bool
+  no_log: true
+
+- name: Read current universal token state
+  delegate_to: "{{ beszel_hub_host | default(inventory_hostname, true) }}"
+  ansible.builtin.uri:
+    url: "{{ beszel_api_url }}/api/beszel/universal-token"
+    method: GET
+    headers:
+      Authorization: "{{ beszel_auth.json.token }}"
+    status_code: [200]
+    return_content: true
+  register: beszel_token_state
+  failed_when: false
+  no_log: true
+  when: beszel_register_via_api | bool
+
+- name: Assert universal token state was returned
+  ansible.builtin.assert:
+    that:
+      - beszel_token_state.status | default(0) == 200
+      - (beszel_token_state.json.token | default('') | length) > 0
+    fail_msg: "Failed to read Beszel universal token from /api/beszel/universal-token."
+  when: beszel_register_via_api | bool
+  no_log: true
+
+- name: Enable universal token when inactive or persistence differs
+  delegate_to: "{{ beszel_hub_host | default(inventory_hostname, true) }}"
+  ansible.builtin.uri:
+    url: "{{ beszel_api_url }}/api/beszel/universal-token?enable=1&permanent={{ 1 if beszel_universal_token_permanent | bool else 0 }}"
+    method: GET
+    headers:
+      Authorization: "{{ beszel_auth.json.token }}"
+    status_code: [200]
+    return_content: true
+  register: beszel_token_enable
+  failed_when: false
+  no_log: true
+  when:
+    - beszel_register_via_api | bool
+    - >-
+        (not (beszel_token_state.json.active | default(false) | bool))
+        or (
+          (beszel_token_state.json.permanent | default(false) | bool)
+          != (beszel_universal_token_permanent | bool)
+        )
+
+- name: Assert universal token enable succeeded
+  ansible.builtin.assert:
+    that:
+      - beszel_token_enable.status | default(0) == 200
+      - (beszel_token_enable.json.token | default('') | length) > 0
+    fail_msg: "Failed to enable Beszel universal token."
+  when:
+    - beszel_register_via_api | bool
+    - beszel_token_enable is not skipped
+  no_log: true
+
+- name: Set agent credentials from hub API
+  ansible.builtin.set_fact:
+    beszel_agent_key: "{{ beszel_getkey.json.key }}"
+    beszel_agent_token: "{{ beszel_token_enable.json.token if beszel_token_enable is not skipped else beszel_token_state.json.token }}"
+  when: beszel_register_via_api | bool
+  no_log: true

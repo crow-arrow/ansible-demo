@@ -1,0 +1,123 @@
+---
+# Loops print their items with -v and on failure. Iterate over a copy of the
+# repository list without passwords so they never reach the output. env holds
+# credentials for remote repositories (RESTIC_REST_PASSWORD and the like).
+- name: Build a password-free view of the repositories
+  ansible.builtin.set_fact:
+    backrest_repos_public: "{{ backrest_repos | community.general.remove_keys(target=['password', 'env']) }}"
+  tags: [backrest, backrest_orchestrator]
+
+# Repositories on a cold-storage disk. The disk is offline during a deploy,
+# so the tasks that inspect repository paths skip them.
+- name: Find the repositories on cold-storage disks
+  ansible.builtin.set_fact:
+    backrest_cold_repo_ids: >-
+      {%- set ids = [] -%}
+      {%- for repo in backrest_repos_public -%}
+      {%- for mount in backrest_cold_mounts -%}
+      {%- if repo.uri == mount or repo.uri.startswith(mount ~ '/') -%}
+      {%- set _ = ids.append(repo.id) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ ids | unique }}
+  tags: [backrest, backrest_orchestrator]
+
+# Backrest rejects a repository with neither guid nor auto-initialize. With
+# auto-initialize on, Backrest could create a new repository on the root
+# filesystem when the disk is missing, so cold repositories must already exist.
+- name: Require initialized repositories on cold-storage disks
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - not (item.auto_initialize | default(true) | bool)
+      - item.guid | default('') | length == 64
+    fail_msg: >-
+      Repository {{ item.id }} is on a cold-storage disk: set auto_initialize: false
+      and guid to the id from 'restic -r {{ item.uri }} cat config --json'.
+      Initialize the repository on the disk once before the first deploy.
+  loop: "{{ backrest_repos_public | selectattr('id', 'in', backrest_cold_repo_ids) }}"
+  loop_control:
+    label: "{{ item.id }}"
+  tags: [backrest]
+
+- name: Require repository and plan fields
+  ansible.builtin.assert:
+    quiet: true   # loop item is printed in full otherwise; fail_msg still shows
+    that:
+      - item.id | default('') | length > 0
+      - item.uri | default('') | length > 0
+      - item.guid | default('') | length == 0 or item.guid is match('^[0-9a-fA-F]{64}$')
+    fail_msg: "Each backrest_repos item needs id and uri. guid, when set, is 64 hex characters."
+  loop: "{{ backrest_repos_public }}"
+  loop_control:
+    label: "{{ item.id | default('repository') }}"
+  tags: [backrest]
+
+- name: Require plan fields
+  ansible.builtin.assert:
+    quiet: true   # loop item is printed in full otherwise; fail_msg still shows
+    that:
+      - item.id | default('') | length > 0
+      - item.repo | default('') | length > 0
+      - item.paths | default([]) | length > 0
+    fail_msg: "Each backrest_plans item needs id, repo, and at least one path."
+  loop: "{{ backrest_plans }}"
+  loop_control:
+    label: "{{ item.id | default('plan') }}"
+  tags: [backrest]
+
+- name: Require at least one UI user when auth is on
+  ansible.builtin.assert:
+    that:
+      - backrest_users | length > 0
+    fail_msg: >-
+      backrest_auth_disabled is false but backrest_users is empty. Add a user
+      with password_bcrypt from vault, or disable auth on a localhost-only bind.
+  tags: [backrest]
+  when: not (backrest_auth_disabled | bool)
+
+- name: Require a published checksum for this architecture
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['architecture'] in backrest_arch_map
+      - ansible_facts['architecture'] in backrest_checksums
+    fail_msg: "Backrest {{ backrest_version }} is pinned for x86_64 and aarch64. This host is {{ ansible_facts['architecture'] }}."
+  tags: [backrest]
+
+# ansible.posix.mount warns when opts contains noauto while boot is true, and with
+# boot: false it always appends noauto. So noauto is taken out of opts and passed
+# as boot: false: the module adds it exactly once.
+- name: Ensure cold-storage disks stay in fstab with noauto
+  ansible.posix.mount:
+    src: "{{ item.src }}"
+    path: "{{ item.path }}"
+    fstype: "{{ item.fstype }}"
+    boot: "{{ 'noauto' not in item.opts.split(',') }}"
+    opts: "{{ item.opts.split(',') | reject('equalto', 'noauto') | join(',') | default('defaults', true) }}"
+    dump: "{{ item.dump | default(0) }}"
+    passno: "{{ item.passno | default(2) }}"
+    state: present
+  loop: "{{ backrest_fstab_mounts }}"
+  loop_control:
+    label: "{{ item.path }}"
+  notify: Reload systemd mount units
+  tags: [backrest]
+
+- name: Apply fstab changes to systemd
+  ansible.builtin.meta: flush_handlers
+  tags: [backrest]
+
+- name: Require the orchestrator for cold-storage disks
+  ansible.builtin.assert:
+    that:
+      - backrest_orchestrator_enabled | bool
+    fail_msg: >-
+      {{ backrest_cold_mounts | join(', ') }} are noauto cold-storage disks: only
+      the orchestrator mounts them for a backup.
+      Set backrest_orchestrator_enabled: true or drop noauto from the fstab entry.
+  when: backrest_cold_mounts | length > 0
+  tags: [backrest]
+
+- name: Deploy Backrest
+  ansible.builtin.import_tasks: deploy.yml

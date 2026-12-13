@@ -1,0 +1,417 @@
+---
+# Cold-storage disks stay offline during a deploy: repositories on them are
+# skipped here and only the orchestrator mounts the disk.
+
+# findmnt --target falls back to the parent filesystem (/) for a plain
+# directory, so it cannot tell a missing disk apart. mountpoint can.
+- name: Check which required disks are mounted
+  ansible.builtin.command: mountpoint -q {{ item }}
+  loop: "{{ backrest_required_mounts }}"
+  register: backrest_mount_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: [backrest]
+
+- name: Require always-on backup disks to be mounted
+  ansible.builtin.assert:
+    quiet: true # loop item is printed in full otherwise; fail_msg still shows
+    that:
+      - item.rc == 0
+    fail_msg: >-
+      {{ item.item }} is not a mount point on {{ inventory_hostname }}.
+      Attach the disk and mount it, then re-run.
+      Refusing to write repository paths onto the root filesystem.
+  loop: "{{ backrest_mount_check.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.item not in backrest_cold_mounts
+  tags: [backrest]
+
+# While a cold disk is offline, nothing may create files in its place on the
+# root filesystem. Mounting onto an immutable directory still works.
+# Only touched when offline: on a mounted disk this would lock the disk's root.
+- name: Create empty cold-storage mountpoints
+  ansible.builtin.file:
+    path: "{{ item.item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ backrest_mount_check.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - item.item in backrest_cold_mounts
+    - item.rc != 0
+  tags: [backrest]
+
+# Not the file module's attributes: "+i": it compares the whole flag string
+# ("ie" on ext4) with "i" and reports a change on every run.
+- name: Make empty cold-storage mountpoints immutable
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if lsattr -d {{ item.item | quote }} | awk '{print $1}' | grep -q i; then
+      echo UNCHANGED
+    else
+      chattr +i {{ item.item | quote }}
+      echo CHANGED
+    fi
+  args:
+    executable: /bin/bash
+  loop: "{{ backrest_mount_check.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when:
+    - item.item in backrest_cold_mounts
+    - item.rc != 0
+  register: backrest_immutable
+  changed_when: backrest_immutable.stdout == 'CHANGED'
+  tags: [backrest]
+
+- name: Create the backup group
+  ansible.builtin.group:
+    name: "{{ backrest_group }}"
+    system: true
+  tags: [backrest]
+
+- name: Create the backup user
+  ansible.builtin.user:
+    name: "{{ backrest_user }}"
+    group: "{{ backrest_group }}"
+    home: "{{ backrest_home }}"
+    shell: "{{ backrest_shell }}"
+    system: true
+    create_home: true
+    password_lock: true
+  tags: [backrest]
+
+- name: Ensure Backrest directories exist
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ backrest_lib }}", owner: root, group: root, mode: "0755" }
+    - path: "{{ backrest_home }}"
+      owner: "{{ backrest_user }}"
+      group: "{{ backrest_group }}"
+      mode: "0750"
+    - path: "{{ backrest_data_dir }}"
+      owner: "{{ backrest_user }}"
+      group: "{{ backrest_group }}"
+      mode: "0700"
+    - { path: "{{ backrest_lib }}/{{ backrest_version }}", owner: root, group: root, mode: "0755" }
+  tags: [backrest]
+
+- name: Require existing local repositories when auto-initialize is off
+  ansible.builtin.stat:
+    path: "{{ item.uri }}/config"
+  loop: "{{ backrest_repos_public }}"
+  loop_control:
+    label: "{{ item.id }}"
+  register: backrest_repo_config
+  when:
+    - item.id not in backrest_cold_repo_ids
+    - item.uri is match('^/')
+    - not (item.auto_initialize | default(true) | bool)
+  tags: [backrest]
+
+- name: Fail when a local repository is missing
+  ansible.builtin.assert:
+    quiet: true # loop item is printed in full otherwise; fail_msg still shows
+    that:
+      - item.stat.exists | default(false)
+    fail_msg: >-
+      Repository {{ item.item.id }} has no restic config at {{ item.item.uri }}.
+      Mount the correct disk or initialize the repository before deploying.
+  loop: "{{ backrest_repo_config.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.id | default('repository') }}"
+  when: item.stat is defined
+  tags: [backrest]
+
+- name: Ensure new local repository directories exist only on mounted disks
+  ansible.builtin.file:
+    path: "{{ item.uri }}"
+    state: directory
+    owner: "{{ backrest_user }}"
+    group: "{{ backrest_group }}"
+    mode: "0700"
+  loop: "{{ backrest_repos_public }}"
+  loop_control:
+    label: "{{ item.id }}"
+  when:
+    - item.id not in backrest_cold_repo_ids
+    - item.uri is match('^/')
+    - item.auto_initialize | default(true) | bool
+  tags: [backrest]
+
+- name: Check local repository ownership
+  ansible.builtin.stat:
+    path: "{{ item.uri }}"
+  loop: "{{ backrest_repos_public }}"
+  loop_control:
+    label: "{{ item.id }}"
+  register: backrest_repo_owner
+  when:
+    - item.id not in backrest_cold_repo_ids
+    - backrest_manage_repo_owner | bool
+    - item.uri is match('^/')
+  tags: [backrest]
+
+- name: Ensure repository parent directories are traversable by Backrest
+  ansible.builtin.file:
+    path: "{{ item.uri | dirname }}"
+    state: directory
+    owner: "{{ backrest_user }}"
+    group: "{{ backrest_group }}"
+    mode: "0755"
+  loop: "{{ backrest_repos_public }}"
+  loop_control:
+    label: "{{ item.id }}"
+  when:
+    - item.id not in backrest_cold_repo_ids
+    - backrest_manage_repo_owner | bool
+    - item.uri is match('^/')
+    - (item.uri | dirname) not in (backrest_required_mounts + ['/'])
+  tags: [backrest]
+
+- name: Give the Backrest user ownership of local repositories
+  ansible.builtin.file:
+    path: "{{ item.item.uri }}"
+    owner: "{{ backrest_user }}"
+    group: "{{ backrest_group }}"
+    recurse: true
+  loop: "{{ backrest_repo_owner.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.id | default('repository') }}"
+  when:
+    - backrest_manage_repo_owner | bool
+    - item.stat is defined
+    - item.stat.exists | default(false)
+    - item.stat.pw_name | default('') != backrest_user or item.stat.gr_name | default('') != backrest_group
+  tags: [backrest]
+
+- name: Download the Backrest archive
+  vars:
+    backrest_release_url: "https://github.com/garethgeorge/backrest/releases/download/v{{ backrest_version }}"
+  ansible.builtin.get_url:
+    url: "{{ backrest_release_url }}/backrest_Linux_{{ backrest_arch_map[ansible_facts['architecture']] }}.tar.gz"
+    dest: "{{ backrest_lib }}/backrest_{{ backrest_version }}_Linux_{{ backrest_arch_map[ansible_facts['architecture']] }}.tar.gz"
+    checksum: "{{ backrest_checksums[ansible_facts['architecture']] }}"
+    mode: "0644"
+  tags: [backrest]
+
+- name: Extract Backrest
+  ansible.builtin.unarchive:
+    src: "{{ backrest_lib }}/backrest_{{ backrest_version }}_Linux_{{ backrest_arch_map[ansible_facts['architecture']] }}.tar.gz"
+    dest: "{{ backrest_lib }}/{{ backrest_version }}"
+    remote_src: true
+    creates: "{{ backrest_lib }}/{{ backrest_version }}/backrest"
+  tags: [backrest]
+
+- name: Install the Backrest binary
+  ansible.builtin.copy:
+    src: "{{ backrest_lib }}/{{ backrest_version }}/backrest"
+    dest: "{{ backrest_bin }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart backrest
+  tags: [backrest]
+
+- name: Install the Backrest service
+  ansible.builtin.template:
+    src: backrest.service.j2
+    dest: /etc/systemd/system/backrest.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart backrest
+  tags: [backrest]
+
+# Holds the restic repository passwords and UI password hashes:
+# no_log also suppresses the --diff output.
+- name: Render the desired Backrest config
+  ansible.builtin.template:
+    src: config.json.j2
+    dest: "{{ backrest_lib }}/desired.json"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  tags: [backrest]
+
+- name: Check whether the Backrest config changed
+  ansible.builtin.script:
+    cmd: >-
+      merge_config.py
+      --check
+      --desired {{ backrest_lib }}/desired.json
+      --config {{ backrest_config_file }}
+      --user {{ backrest_user }}
+      --group {{ backrest_group }}
+  register: backrest_config_check
+  changed_when: (backrest_config_check.stdout_lines | first | default('')) == 'CHANGED'
+  # Read-only (--check), so it also runs in a dry run: 'script' is skipped in
+  # check mode otherwise, and --check would never report config drift.
+  check_mode: false
+  tags: [backrest]
+
+# The script prints field paths only (e.g. repos[0].guid), never values.
+# Not a handler: the list must show now, before Backrest is stopped.
+- name: Show which Backrest config fields differ # noqa: no-handler
+  ansible.builtin.debug:
+    msg: "{{ backrest_config_check.stdout_lines | select('match', '^differs: ') | first | default('') }}"
+  when: backrest_config_check.changed
+  tags: [backrest]
+
+# Not a handler: the service must be down before the next task writes config.json,
+# otherwise Backrest overwrites it on shutdown.
+- name: Stop Backrest before replacing its config # noqa: no-handler
+  ansible.builtin.systemd:
+    name: backrest
+    state: stopped
+  when: backrest_config_check.changed
+  failed_when: false
+  tags: [backrest]
+
+- name: Write the Backrest config
+  ansible.builtin.script:
+    cmd: >-
+      merge_config.py
+      --desired {{ backrest_lib }}/desired.json
+      --config {{ backrest_config_file }}
+      --user {{ backrest_user }}
+      --group {{ backrest_group }}
+  when:
+    - backrest_config_check.changed
+    - not ansible_check_mode
+  register: backrest_config_write
+  changed_when: backrest_config_write.stdout | trim == 'CHANGED'
+  tags: [backrest]
+
+# Backrest runs all the time; the orchestrator never stops it.
+- name: Enable and start Backrest
+  ansible.builtin.systemd:
+    name: backrest
+    enabled: true
+    state: started
+    daemon_reload: true
+  tags: [backrest]
+
+- name: Apply service restarts
+  ansible.builtin.meta: flush_handlers
+  tags: [backrest]
+
+- name: Require orchestrator API credentials when auth is enabled
+  ansible.builtin.assert:
+    that:
+      - backrest_orchestrator_api_user | length > 0
+      - backrest_orchestrator_api_password | length > 0
+    fail_msg: >-
+      backrest_orchestrator_enabled needs backrest_orchestrator_api_user and
+      vault_backrest_api_password (plaintext Basic Auth password, not bcrypt).
+  when:
+    - backrest_orchestrator_enabled | bool
+    - not (backrest_auth_disabled | bool)
+  tags: [backrest, backrest_orchestrator]
+
+- name: Require an orchestrator plan with a cold-storage disk
+  ansible.builtin.assert:
+    that:
+      - backrest_orchestrator_plan in backrest_plans | map(attribute='id')
+      - backrest_orchestrator_mounts | length > 0
+      - backrest_orchestrator_mounts | difference(backrest_required_mounts) | length == 0
+    fail_msg: >-
+      backrest_orchestrator_plan must be an id from backrest_plans, and
+      backrest_orchestrator_mounts must list its disks from backrest_required_mounts.
+  when: backrest_orchestrator_enabled | bool
+  tags: [backrest, backrest_orchestrator]
+
+- name: Require the orchestrator plan to run only through the orchestrator
+  ansible.builtin.assert:
+    that:
+      - not (backrest_plans | selectattr('id', 'equalto', backrest_orchestrator_plan) | map(attribute='schedule_enabled') | first | default(true) | bool)
+    fail_msg: >-
+      Plan {{ backrest_orchestrator_plan }} writes to a cold-storage disk: set
+      schedule_enabled: false, or Backrest runs it while the disk is offline.
+  when: backrest_orchestrator_enabled | bool
+  tags: [backrest, backrest_orchestrator]
+
+- name: Ensure orchestrator directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - "{{ backrest_orchestrator_env_file | dirname }}"
+    - "{{ backrest_orchestrator_state_dir }}"
+  when: backrest_orchestrator_enabled | bool
+  tags: [backrest, backrest_orchestrator]
+
+- name: Install Backrest orchestrator credentials
+  ansible.builtin.template:
+    src: backrest-orchestrator.env.j2
+    dest: "{{ backrest_orchestrator_env_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: backrest_orchestrator_enabled | bool
+  tags: [backrest, backrest_orchestrator]
+
+- name: Install Backrest orchestrator script
+  ansible.builtin.template:
+    src: backrest-orchestrator.sh.j2
+    dest: "{{ backrest_orchestrator_script }}"
+    owner: root
+    group: root
+    mode: "0750"
+  when: backrest_orchestrator_enabled | bool
+  tags: [backrest, backrest_orchestrator]
+
+- name: Remove Backrest orchestrator files when disabled
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ backrest_orchestrator_script }}"
+    - "{{ backrest_orchestrator_env_file }}"
+  when: not (backrest_orchestrator_enabled | bool)
+  tags: [backrest, backrest_orchestrator]
+
+- name: Install Backrest orchestrator cron
+  ansible.builtin.template:
+    src: backrest-orchestrator.cron.j2
+    dest: "{{ backrest_orchestrator_cron_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - backrest_orchestrator_enabled | bool
+    - backrest_orchestrator_cron_enabled | bool
+  tags: [backrest, backrest_orchestrator]
+
+- name: Remove Backrest orchestrator cron when disabled
+  ansible.builtin.file:
+    path: "{{ backrest_orchestrator_cron_file }}"
+    state: absent
+  when: not (backrest_orchestrator_enabled | bool and backrest_orchestrator_cron_enabled | bool)
+  tags: [backrest, backrest_orchestrator]
+
+- name: Remove legacy backup cron drop-ins
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ backrest_orchestrator_remove_cron_files }}"
+  when:
+    - backrest_orchestrator_enabled | bool
+    - backrest_orchestrator_cron_enabled | bool
+  tags: [backrest, backrest_orchestrator]

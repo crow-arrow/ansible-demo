@@ -1,4 +1,21 @@
-ufw_rules: []
-ufw_default_incoming: "deny"
-ufw_default_outgoing: "allow"
+---
 ufw_enable: true
+ufw_default_incoming: deny
+ufw_default_outgoing: allow
+# Docker manages its own FORWARD rules; keep host routing closed.
+ufw_default_routed: deny
+ufw_logging: low
+
+# SSH is always opened first (rate-limited) so enabling ufw cannot lock you out.
+ufw_ssh_port: "{{ base_ssh_port | default(22) }}"
+
+# Extra rules. Keys map to community.general.ufw:
+#   rule (allow|deny|limit|reject), port, proto, from_ip, to_ip,
+#   interface, direction, comment
+# Example: Netbird WireGuard port
+#   - { rule: allow, port: "51820", proto: udp, comment: "netbird" }
+#
+# Note: Docker publishes ports through its own iptables chains and bypasses
+# these rules. Services in containers must bind to a specific address
+# (127.0.0.1 or the overlay IP) instead of relying on ufw.
+ufw_rules: []

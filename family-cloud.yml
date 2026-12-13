@@ -1,0 +1,45 @@
+---
+# Private family cloud on two hosts:
+#   family_cloud   hardened host -> overlay VPN -> photos -> backups -> monitoring hub
+#   backup_server  offsite copy: append-only restic repositories, monitoring agent
+#
+#   ansible-playbook family-cloud.yml --ask-vault-pass
+#   ansible-playbook family-cloud.yml --limit backup_server --tags backup_server
+#
+# Tags: base, docker, ufw, amneziawg, backrest, backup_server, beszel
+# Coming next (see plan): netbird, immich, restore drill, email alerts.
+
+# First: the Beszel hub must be up before the backup server's agent registers.
+- name: Family cloud
+  hosts: family_cloud
+  become: true
+
+  roles:
+    - role: base
+      tags: [base]
+    - role: docker
+      tags: [docker]
+    - role: ufw
+      tags: [ufw]
+    - role: amneziawg
+      tags: [amneziawg]
+      when: amneziawg_enabled | default(false) | bool
+    - role: backrest
+      tags: [backrest]
+    - role: beszel
+      tags: [beszel]
+
+- name: Backup server
+  hosts: backup_server
+  become: true
+
+  roles:
+    - role: base
+      tags: [base]
+    # No Docker here: the Beszel agent is a systemd service.
+    - role: ufw
+      tags: [ufw]
+    - role: backup_server
+      tags: [backup_server]
+    - role: beszel
+      tags: [beszel]

@@ -1,14 +1,10 @@
+# Managed by Ansible (base role).
 [DEFAULT]
-bantime = 3600
-findtime = 600
-maxretry = 5
-destemail = root@localhost
-sendername = Fail2Ban
-action = %(action_)s
+bantime = {{ base_fail2ban_bantime }}
+findtime = {{ base_fail2ban_findtime }}
+maxretry = {{ base_fail2ban_maxretry }}
 
 [sshd]
 enabled = true
-port = ssh
-logpath = %(sshd_log)s
-backend = %(sshd_backend)s
-
+port = {{ base_ssh_port }}
+backend = systemd

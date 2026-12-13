@@ -1,231 +1,148 @@
 ---
-- name: Update package cache
-  apt:
-    update_cache: yes
+- name: Require a supported OS
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['os_family'] == 'Debian'
+    fail_msg: "family-cloud targets Debian/Ubuntu. This host is {{ ansible_facts['distribution'] }}."
+  tags: [base]
+
+- name: Install base packages
+  ansible.builtin.apt:
+    name: "{{ base_packages }}"
+    state: present
+    update_cache: true
     cache_valid_time: 3600
-  when: ansible_os_family == "Debian"
-  tags: [updates, packages]
-
-- name: Upgrade system packages
-  apt:
-    upgrade: dist
-    autoremove: yes
-    autoclean: yes
-  when: ansible_os_family == "Debian"
-  tags: [updates, packages]
-
-- name: Install essential packages
-  apt:
-    name: "{{ base_packages | default(['curl', 'wget', 'git', 'vim', 'htop', 'ufw', 'fail2ban', 'unattended-upgrades']) }}"
-    state: present
-  when: ansible_os_family == "Debian"
-  tags: [packages]
-
-- name: Create deploy user
-  user:
-    name: "{{ deploy_user | default('deploy') }}"
-    shell: /bin/bash
-    groups: sudo
-    append: yes
-    create_home: yes
-    state: present
-  tags: [user, security]
-
-- name: Configure sudo without password for deploy user
-  lineinfile:
-    path: "/etc/sudoers.d/{{ deploy_user | default('deploy') }}"
-    line: "{{ deploy_user | default('deploy') }} ALL=(ALL) NOPASSWD: ALL"
-    create: yes
-    validate: 'visudo -cf %s'
-  tags: [user, security]
-
-- name: Create .ssh directory for deploy user
-  file:
-    path: "/home/{{ deploy_user | default('deploy') }}/.ssh"
-    state: directory
-    owner: "{{ deploy_user | default('deploy') }}"
-    group: "{{ deploy_user | default('deploy') }}"
-    mode: '0700'
-  tags: [user, ssh, security]
-
-- name: Expand SSH public key path
-  set_fact:
-    deploy_pubkey_expanded: "{{ deploy_pubkey_path | expanduser }}"
-  when: deploy_pubkey_path is defined
-  tags: [ssh, security]
-
-- name: Check if SSH public key file exists
-  stat:
-    path: "{{ deploy_pubkey_expanded }}"
-  register: ssh_key_file
-  when: deploy_pubkey_path is defined
-  failed_when: false
-  tags: [ssh, security]
-
-- name: Add SSH key for {{ deploy_user }} user
-  authorized_key:
-    user: "{{ deploy_user }}"
-    key: "{{ lookup('file', deploy_pubkey_expanded) }}"
-    state: present
-    exclusive: yes
-  when: 
-    - deploy_pubkey_path is defined
-    - ssh_key_file.stat.exists | default(false)
-  register: ssh_key_added
-  tags: [ssh, security]
-
-- name: Fail if SSH key was not added and lockdown is enabled
-  fail:
-    msg: "SSH key file not found at {{ deploy_pubkey_expanded }}. Cannot enable SSH lockdown without SSH key."
-  when:
-    - lockdown_ssh | default(false) | bool
-    - not (ssh_key_file.stat.exists | default(false))
-  tags: [ssh, security]
-
-- name: Disable root login via SSH
-  lineinfile:
-    path: /etc/ssh/sshd_config
-    regexp: '^#?PermitRootLogin'
-    line: 'PermitRootLogin no'
-    backup: yes
-  notify: restart sshd
-  tags: [ssh, security]
-
-- name: Configure SSH password authentication
-  lineinfile:
-    path: /etc/ssh/sshd_config
-    regexp: '^#?PasswordAuthentication'
-    line: "PasswordAuthentication {{ 'no' if (lockdown_ssh | default(false) | bool) else (ssh_password_auth | default('no')) }}"
-    backup: yes
-  notify: restart sshd
-  tags: [ssh, security]
-
-- name: Configure SSH max auth tries
-  lineinfile:
-    path: /etc/ssh/sshd_config
-    regexp: '^#?MaxAuthTries'
-    line: 'MaxAuthTries 3'
-    backup: yes
-  notify: restart sshd
-  tags: [ssh, security]
-
-- name: Configure SSH to use only key-based authentication when locked down
-  lineinfile:
-    path: /etc/ssh/sshd_config
-    regexp: '^#?PubkeyAuthentication'
-    line: 'PubkeyAuthentication yes'
-    backup: yes
-  when: lockdown_ssh | default(false) | bool
-  notify: restart sshd
-  tags: [ssh, security]
-
-- name: Configure SSH to disable empty passwords
-  lineinfile:
-    path: /etc/ssh/sshd_config
-    regexp: '^#?PermitEmptyPasswords'
-    line: 'PermitEmptyPasswords no'
-    backup: yes
-  notify: restart sshd
-  tags: [ssh, security]
+  tags: [base, packages]
 
 - name: Set timezone
-  timezone:
-    name: "{{ timezone | default('UTC') }}"
-  tags: [system]
+  community.general.timezone:
+    name: "{{ base_timezone }}"
+  tags: [base]
 
-- name: Configure sysctl parameters
-  sysctl:
-    name: "{{ item.key }}"
-    value: "{{ item.value }}"
-    state: present
-    sysctl_set: yes
-    reload: yes
-  loop: "{{ sysctl_params | default([
-    {'key': 'net.ipv4.ip_forward', 'value': '0'},
-    {'key': 'net.ipv4.conf.all.send_redirects', 'value': '0'},
-    {'key': 'net.ipv4.conf.default.send_redirects', 'value': '0'},
-    {'key': 'net.ipv4.conf.all.accept_redirects', 'value': '0'},
-    {'key': 'net.ipv4.conf.default.accept_redirects', 'value': '0'}
-  ]) }}"
-  tags: [sysctl, security]
+# --- Admin user -------------------------------------------------------------
 
-- name: Configure unattended upgrades
-  template:
-    src: 50unattended-upgrades.j2
-    dest: /etc/apt/apt.conf.d/50unattended-upgrades
+- name: Resolve the admin public key
+  ansible.builtin.set_fact:
+    base_admin_pubkey_resolved: >-
+      {{ base_admin_pubkey if base_admin_pubkey | length > 0
+         else lookup('ansible.builtin.file', base_admin_pubkey_file | expanduser, errors='ignore') | default('', true) }}
+  tags: [base, user, ssh]
+
+- name: Require an admin key before SSH lockdown
+  ansible.builtin.assert:
+    that:
+      - base_admin_pubkey_resolved | length > 0
+    fail_msg: >-
+      No public key for {{ base_admin_user }}: set base_admin_pubkey or make
+      {{ base_admin_pubkey_file }} exist. Refusing to disable password login.
+  when: base_ssh_lockdown | bool
+  tags: [base, user, ssh]
+
+- name: Require an admin password when sudo asks for one
+  ansible.builtin.assert:
+    that:
+      - base_admin_password | length >= 12
+      - base_admin_password_salt is match('^[./A-Za-z0-9]{16}$')
+    fail_msg: >-
+      Set vault_admin_password (12+ chars) and a 16-char base_admin_password_salt,
+      or set base_sudo_nopasswd: true on a lab VM.
+  when: not (base_sudo_nopasswd | bool)
+  no_log: true
+  tags: [base, user]
+
+- name: Create the admin user
+  ansible.builtin.user:
+    name: "{{ base_admin_user }}"
+    shell: /bin/bash
+    groups: sudo
+    append: true
+    create_home: true
+    password: "{{ (base_admin_password | password_hash('sha512', base_admin_password_salt)) if not (base_sudo_nopasswd | bool) else omit }}"
+    update_password: always
+  no_log: true
+  tags: [base, user]
+
+- name: Authorize the admin key
+  ansible.posix.authorized_key:
+    user: "{{ base_admin_user }}"
+    key: "{{ base_admin_pubkey_resolved }}"
+    exclusive: true
+  when: base_admin_pubkey_resolved | length > 0
+  tags: [base, user, ssh]
+
+- name: Allow passwordless sudo (lab only)
+  ansible.builtin.copy:
+    dest: "/etc/sudoers.d/90-{{ base_admin_user }}"
+    content: "{{ base_admin_user }} ALL=(ALL) NOPASSWD: ALL\n"
     owner: root
     group: root
-    mode: '0644'
-  when: ansible_os_family == "Debian"
-  tags: [updates, security]
+    mode: "0440"
+    validate: "visudo -cf %s"
+  when: base_sudo_nopasswd | bool
+  tags: [base, user]
 
-- name: Enable automatic updates
-  lineinfile:
-    path: /etc/apt/apt.conf.d/20auto-upgrades
-    regexp: '^APT::Periodic::Update-Package-Lists'
-    line: 'APT::Periodic::Update-Package-Lists "1";'
-    create: yes
-  when: ansible_os_family == "Debian"
-  tags: [updates]
+- name: Remove passwordless sudo
+  ansible.builtin.file:
+    path: "/etc/sudoers.d/90-{{ base_admin_user }}"
+    state: absent
+  when: not (base_sudo_nopasswd | bool)
+  tags: [base, user]
 
-- name: Enable automatic security upgrades
-  lineinfile:
-    path: /etc/apt/apt.conf.d/20auto-upgrades
-    regexp: '^APT::Periodic::Unattended-Upgrade'
-    line: 'APT::Periodic::Unattended-Upgrade "1";'
-    create: yes
-  when: ansible_os_family == "Debian"
-  tags: [updates, security]
+# --- SSH --------------------------------------------------------------------
 
-- name: Ensure SSH port is allowed before enabling firewall
-  ufw:
-    rule: allow
-    port: 22
-    proto: tcp
-  when: enable_ufw | default(true)
-  tags: [firewall, security]
+- name: Harden sshd
+  ansible.builtin.template:
+    src: sshd.conf.j2
+    dest: /etc/ssh/sshd_config.d/10-family-cloud.conf
+    owner: root
+    group: root
+    mode: "0644"
+    validate: "/usr/sbin/sshd -t -f %s"
+  notify: Restart sshd
+  tags: [base, ssh]
 
-- name: Set default firewall policy (before allowing other ports)
-  ufw:
-    direction: "{{ item.direction }}"
-    policy: "{{ item.policy }}"
+# --- Kernel -----------------------------------------------------------------
+
+- name: Apply sysctl hardening
+  ansible.posix.sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value }}"
+    sysctl_file: /etc/sysctl.d/90-family-cloud.conf
+    reload: true
+  loop: "{{ base_sysctl | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  tags: [base, sysctl]
+
+# --- Updates ----------------------------------------------------------------
+
+- name: Configure unattended upgrades
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/apt/apt.conf.d/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
   loop:
-    - { direction: 'incoming', policy: 'deny' }
-    - { direction: 'outgoing', policy: 'allow' }
-  when: enable_ufw | default(true)
-  tags: [firewall, security]
+    - 20auto-upgrades
+    - 50unattended-upgrades
+  tags: [base, updates]
 
-- name: Allow ports in firewall
-  ufw:
-    rule: allow
-    port: "{{ item.split('/')[0] }}"
-    proto: "{{ item.split('/')[1] }}"
-  loop: "{{ firewall_allowed_ports | default(['22/tcp', '80/tcp', '443/tcp']) }}"
-  when: enable_ufw | default(true)
-  tags: [firewall, security]
-
-- name: Enable firewall
-  ufw:
-    state: enabled
-  when: enable_ufw | default(true)
-  tags: [firewall, security]
+# --- fail2ban ---------------------------------------------------------------
 
 - name: Configure fail2ban
-  template:
+  ansible.builtin.template:
     src: jail.local.j2
     dest: /etc/fail2ban/jail.local
     owner: root
     group: root
-    mode: '0644'
-  notify: restart fail2ban
-  when: enable_fail2ban | default(true)
-  tags: [fail2ban, security]
+    mode: "0644"
+  notify: Restart fail2ban
+  tags: [base, fail2ban]
 
-- name: Start and enable fail2ban
-  systemd:
+- name: Enable fail2ban
+  ansible.builtin.systemd:
     name: fail2ban
     state: started
-    enabled: yes
-  when: enable_fail2ban | default(true)
-  tags: [fail2ban, security]
-
+    enabled: true
+  tags: [base, fail2ban]

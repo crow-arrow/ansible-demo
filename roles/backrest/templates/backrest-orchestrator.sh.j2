@@ -1,0 +1,219 @@
+#!/bin/bash
+# Cold-storage session for one Backrest plan. Backrest keeps running: other
+# plans (for example nightly backups to a remote repository) are not touched.
+#   1. mount the cold disk          4. check, every CHECK_DAYS days
+#   2. run the plan via the API     5. umount, with retries
+#      (plan retention runs forget)
+#   3. prune the repository
+# The plan's own schedule stays disabled; system cron wakes this script.
+set -euo pipefail
+
+PLAN={{ backrest_orchestrator_plan | quote }}
+REPO={{ (backrest_plans | selectattr('id', 'equalto', backrest_orchestrator_plan) | map(attribute='repo') | first | default('')) | quote }}
+API_URL={{ backrest_orchestrator_api_url | quote }}
+ENV_FILE={{ backrest_orchestrator_env_file | quote }}
+LOG={{ backrest_orchestrator_log | quote }}
+LOCK={{ backrest_orchestrator_lock | quote }}
+STATE_DIR={{ backrest_orchestrator_state_dir | quote }}
+PRUNE={{ backrest_orchestrator_prune | bool | lower }}
+CHECK_DAYS={{ backrest_orchestrator_check_interval_days | int }}
+UMOUNT_RETRIES={{ backrest_orchestrator_umount_retries | int }}
+UMOUNT_DELAY={{ backrest_orchestrator_umount_delay_sec | int }}
+READY_TIMEOUT={{ backrest_orchestrator_ready_timeout_sec | int }}
+STEP_TIMEOUT={{ backrest_orchestrator_api_timeout_sec | int }}
+AUTH_DISABLED={{ backrest_auth_disabled | bool | lower }}
+
+MOUNTS=(
+{% for mount in backrest_orchestrator_mounts %}
+  {{ mount | quote }}
+{% endfor %}
+)
+
+# Cold-storage disks (noauto in fstab) are always unmounted at the end, even
+# when someone else mounted them, so the disk never stays online between runs.
+COLD_MOUNTS=(
+{% for mount in backrest_cold_mounts %}
+  {{ mount | quote }}
+{% endfor %}
+)
+
+MOUNTED_BY_US=()
+
+die() { echo "ERROR: backrest-orchestrator: $*" >&2; exit 1; }
+
+is_listed() {
+  local needle=$1 entry
+  shift
+  for entry in "$@"; do
+    [[ "$entry" == "$needle" ]] && return 0
+  done
+  return 1
+}
+
+log() { echo "=== $(date -Is) $* ==="; }
+
+mount_required() {
+  local mnt
+  for mnt in "${MOUNTS[@]}"; do
+    if mountpoint -q "$mnt"; then
+      continue
+    fi
+    # A missing disk fails here, before anything is written.
+    mount "$mnt" || die "failed to mount $mnt - is the disk attached?"
+    MOUNTED_BY_US+=("$mnt")
+  done
+}
+
+umount_with_retries() {
+  local mnt=$1 attempt
+  for (( attempt = 1; attempt <= UMOUNT_RETRIES; attempt++ )); do
+    sync || true
+    umount "$mnt" && return 0
+    echo "WARNING: $mnt is busy (attempt ${attempt}/${UMOUNT_RETRIES}), retrying in ${UMOUNT_DELAY}s" >&2
+    sleep "$UMOUNT_DELAY"
+  done
+  return 1
+}
+
+# Runs on every exit. A disk that stays online turns the run into a failure.
+cleanup() {
+  local status=$? mnt
+  for mnt in "${MOUNTS[@]}" "${COLD_MOUNTS[@]}"; do
+    is_listed "$mnt" "${MOUNTED_BY_US[@]:-}" || is_listed "$mnt" "${COLD_MOUNTS[@]:-}" || continue
+    mountpoint -q "$mnt" || continue
+    if ! umount_with_retries "$mnt"; then
+      echo "ERROR: backrest-orchestrator: failed to unmount $mnt, the disk is still online" >&2
+      status=1
+    fi
+  done
+  exit "$status"
+}
+
+# api <rpc> <json body>: calls the Backrest API and prints the JSON answer.
+api() {
+  local -a request=(
+    curl -fsS
+    --max-time "$STEP_TIMEOUT"
+    -X POST "${API_URL}/v1.Backrest/$1"
+    -H 'Content-Type: application/json'
+    --data "$2"
+  )
+
+  if [[ "$AUTH_DISABLED" == "true" ]]; then
+    "${request[@]}"
+    return
+  fi
+
+  # Credentials never go on the command line, where 'ps' shows them for the
+  # whole backup. curl reads them as a config file from a pipe; printf is a
+  # bash builtin, so no process carries them in its arguments either.
+  local credentials="${BACKREST_API_USER}:${BACKREST_API_PASSWORD}"
+  credentials=${credentials//\\/\\\\}
+  credentials=${credentials//\"/\\\"}
+  "${request[@]}" --config <(printf 'user = "%s"\n' "$credentials")
+}
+
+wait_for_api() {
+  local deadline=$((SECONDS + READY_TIMEOUT)) code
+  while (( SECONDS < deadline )); do
+    # Auth-enabled instances return 401 on / - that still means "up".
+    code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 2 "${API_URL}/" || true)
+    [[ "$code" =~ ^(200|401|404)$ ]] && return 0
+    sleep 1
+  done
+  die "Backrest API not ready at ${API_URL} within ${READY_TIMEOUT}s - is backrest.service running?"
+}
+
+# op_statuses <selector json>: prints one status per matching operation.
+op_statuses() {
+  api GetOperations "$1" | python3 -c '
+import json, sys
+for op in json.load(sys.stdin).get("operations", []):
+    print(op.get("status", "STATUS_UNKNOWN"))
+'
+}
+
+# Waits until no operation of the plan is pending or running. The backup call
+# returns before the forget that the plan retention schedules after it.
+wait_plan_idle() {
+  local deadline=$((SECONDS + STEP_TIMEOUT)) statuses
+  while (( SECONDS < deadline )); do
+    statuses=$(op_statuses "{\"selector\":{\"planId\":\"${PLAN}\"},\"lastN\":\"20\"}") \
+      || die "cannot read the operations of plan ${PLAN}"
+    grep -qE '^STATUS_(PENDING|INPROGRESS)$' <<<"$statuses" || return 0
+    sleep 5
+  done
+  die "plan ${PLAN} still busy after ${STEP_TIMEOUT}s"
+}
+
+# repo_task <TASK_PRUNE|TASK_CHECK>: schedules the task and waits for its result.
+repo_task() {
+  local task=$1 id status deadline
+  id=$(api DoRepoTask "{\"repoId\":\"${REPO}\",\"task\":\"${task}\"}" | python3 -c '
+import json, sys
+print(json.load(sys.stdin).get("operationId", "0"))
+') || die "cannot schedule ${task} on ${REPO}"
+  [[ "$id" != "0" ]] || return 0
+  deadline=$((SECONDS + STEP_TIMEOUT))
+  while (( SECONDS < deadline )); do
+    status=$(op_statuses "{\"selector\":{\"ids\":[\"${id}\"]}}") \
+      || die "cannot read the status of ${task} on ${REPO}"
+    case "${status%%$'\n'*}" in
+      STATUS_SUCCESS | STATUS_WARNING) return 0 ;;
+      STATUS_PENDING | STATUS_INPROGRESS | STATUS_UNKNOWN | "") sleep 5 ;;
+      *) die "${task} on ${REPO} ended with ${status}" ;;
+    esac
+  done
+  die "${task} on ${REPO} did not finish within ${STEP_TIMEOUT}s"
+}
+
+check_due() {
+  local stamp="${STATE_DIR}/last-check-${REPO}"
+  [[ -z "$(find "$stamp" -mtime "-${CHECK_DAYS}" 2>/dev/null)" ]]
+}
+
+[[ "$(id -u)" -eq 0 ]] || exec sudo -n -- "$0" "$@"
+
+if [[ -z "${BACKREST_ORCHESTRATOR_LOGGED:-}" ]]; then
+  export BACKREST_ORCHESTRATOR_LOGGED=1
+  touch "$LOG"
+  chmod 600 "$LOG"
+  exec > >(tee -a "$LOG") 2>&1
+fi
+
+log "start plan=${PLAN} repo=${REPO}"
+[[ -n "$PLAN" && -n "$REPO" ]] || die "plan or repository not set"
+
+# One lock per cold disk session, shared with the restore drill.
+exec 9>"$LOCK"
+flock -n 9 || die "already running"
+
+[[ -f "$ENV_FILE" ]] || die "missing $ENV_FILE"
+# shellcheck disable=SC1090
+source "$ENV_FILE"
+if [[ "$AUTH_DISABLED" != "true" ]]; then
+  [[ -n "${BACKREST_API_USER:-}" ]] || die "BACKREST_API_USER missing in $ENV_FILE"
+  [[ -n "${BACKREST_API_PASSWORD:-}" ]] || die "BACKREST_API_PASSWORD missing in $ENV_FILE"
+fi
+
+trap cleanup EXIT
+wait_for_api
+mount_required
+
+log "backup"
+api Backup "{\"value\":\"${PLAN}\"}" >/dev/null
+wait_plan_idle
+
+if [[ "$PRUNE" == "true" ]]; then
+  log "prune"
+  repo_task TASK_PRUNE
+fi
+
+if check_due; then
+  log "check"
+  repo_task TASK_CHECK
+  touch "${STATE_DIR}/last-check-${REPO}"
+fi
+
+log "plan=${PLAN} finished ok"
+# cleanup via trap: umount cold disks and disks we mounted

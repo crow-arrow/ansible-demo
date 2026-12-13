@@ -1,0 +1,12 @@
+# Managed by Ansible
+[Unit]
+Description=restic repository maintenance: prune
+
+[Timer]
+OnCalendar={{ backup_server_prune_schedule }}
+RandomizedDelaySec=15m
+Persistent=true
+Unit=backup-server-maintenance@prune.service
+
+[Install]
+WantedBy=timers.target

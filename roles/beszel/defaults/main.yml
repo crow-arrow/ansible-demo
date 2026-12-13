@@ -1,0 +1,73 @@
+---
+# Beszel: hub in Docker Compose, agent as a binary + systemd unit.
+# Docs: https://beszel.dev
+#
+# The agent runs outside Docker: monitoring keeps working when Docker does not,
+# it sees disks mounted later (cold storage) without mount propagation tricks,
+# a backup host needs no Docker, and SMART needs no privileged container.
+
+beszel_version: "0.21.2"
+
+# --- hub -----------------------------------------------------------------
+beszel_hub_enabled: true
+beszel_project_dir: /opt/beszel
+beszel_owner: root
+beszel_group: root
+beszel_hub_image: "henrygd/beszel:{{ beszel_version }}"
+
+# Hub UI bind. Never 0.0.0.0: Docker-published ports bypass ufw.
+# On family-cloud this is the host's Netbird IP, so remote agents can connect.
+beszel_hub_bind: "127.0.0.1"
+beszel_hub_port: 8090
+# Public URL used in links / notifications (include scheme + port).
+beszel_app_url: "http://{{ beszel_hub_bind }}:{{ beszel_hub_port }}"
+# Local API URL for registration (compose also publishes 127.0.0.1).
+beszel_api_url: "http://127.0.0.1:{{ beszel_hub_port }}"
+
+# First admin (new installs). Required when beszel_agent_auto_register is true.
+beszel_user_email: "{{ vault_beszel_user_email | default('') }}"
+beszel_user_password: "{{ vault_beszel_user_password | default('') }}"
+
+beszel_hub_check_updates: true
+beszel_hub_share_all_systems: false
+beszel_hub_disable_password_auth: false
+beszel_hub_ready_retries: 30
+beszel_hub_ready_delay: 2
+
+# --- agent ---------------------------------------------------------------
+beszel_agent_enabled: true
+beszel_agent_arch_map:
+  x86_64: amd64
+  aarch64: arm64
+# From beszel_<version>_checksums.txt of the release.
+beszel_agent_checksums:
+  x86_64: "sha256:0359a4c3b9d800ba865b2be4081c7f0df8ba29a8c5c0ac76e72f490f28496909"
+  aarch64: "sha256:4f5dcea27c3f9e2ba30218e7d7039f4df548ded1c470df9eefe00975722aad13"
+beszel_agent_lib: /usr/local/lib/beszel-agent
+beszel_agent_bin: /usr/local/bin/beszel-agent
+beszel_agent_user: beszel
+beszel_agent_env_file: /etc/beszel-agent/env
+
+# Agent-only host: inventory name of the host that runs the hub. Registration
+# calls the hub API from there. Empty means the hub runs on this host.
+beszel_hub_host: ""
+# The agent connects to the hub over WebSocket. Same host: the hub on localhost.
+# Remote host: the hub's Netbird IP.
+beszel_agent_hub_url: "{{ beszel_api_url }}"
+# The agent's own SSH listener, a fallback the hub uses when it connects to the
+# agent. Localhost only: with HUB_URL the agent connects out instead.
+beszel_agent_listen: "127.0.0.1:45876"
+# Optional vault overrides. When empty, role fetches KEY + universal TOKEN from hub API.
+beszel_agent_token: "{{ vault_beszel_agent_token | default('') }}"
+beszel_agent_key: "{{ vault_beszel_agent_key | default('') }}"
+beszel_agent_auto_register: true
+beszel_universal_token_permanent: true
+
+# SMART data: installs smartmontools and adds the agent user to the "disk"
+# group, as the upstream installer does. That group can read and write raw
+# disks, so keep it off unless the host has disks worth watching.
+beszel_agent_smart: false
+
+# Mount points to show as extra filesystems (disk usage).
+# Example: [{ src: /mnt/backup-b, name: disk-b }]
+beszel_agent_extra_filesystems: []

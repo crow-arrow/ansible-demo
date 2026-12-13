@@ -1,37 +1,81 @@
 ---
-- name: Install prerequisites
+- name: Require a supported architecture
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['architecture'] in docker_apt_arch_map
+    fail_msg: "No Docker apt arch mapping for {{ ansible_facts['architecture'] }}."
+  tags: [docker]
+
+- name: Install repository prerequisites
   ansible.builtin.apt:
     name:
       - ca-certificates
-      - curl
-      - gnupg
-      - lsb-release
+      - python3-debian
     state: present
     update_cache: true
-  tags: [docker, vpn]
+    cache_valid_time: 3600
+  tags: [docker]
 
-- name: Install Docker using official convenience script (idempotent-ish)
-  ansible.builtin.shell: |
-    set -e
-    if ! command -v docker >/dev/null 2>&1; then
-      curl -fsSL https://get.docker.com | sh
-    fi
-  args:
-    executable: /bin/bash
-  tags: [docker, vpn]
+- name: Remove conflicting distro packages
+  ansible.builtin.apt:
+    name: "{{ docker_conflicting_packages }}"
+    state: absent
+  tags: [docker]
 
-- name: Ensure docker service is enabled and started
-  ansible.builtin.service:
+- name: Add the official Docker apt repository
+  ansible.builtin.deb822_repository:
     name: docker
-    enabled: true
-    state: started
-  tags: [docker, vpn]
+    types: [deb]
+    uris: "https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}"
+    suites: ["{{ ansible_facts['distribution_release'] }}"]
+    components: [stable]
+    architectures: ["{{ docker_apt_arch_map[ansible_facts['architecture']] }}"]
+    signed_by: "https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}/gpg"
+    state: present
+  register: docker_repo
+  tags: [docker]
 
-- name: Ensure user is in docker group (optional convenience)
+- name: Install Docker Engine and Compose plugin
+  ansible.builtin.apt:
+    name: "{{ docker_packages }}"
+    state: present
+    update_cache: "{{ docker_repo.changed }}"
+  tags: [docker]
+
+- name: Ensure /etc/docker exists
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [docker]
+
+- name: Write daemon.json
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    content: "{{ docker_daemon_config | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart docker
+  tags: [docker]
+
+- name: Enable and start Docker
+  ansible.builtin.systemd:
+    name: docker
+    state: started
+    enabled: true
+  tags: [docker]
+
+- name: Add users to the docker group
   ansible.builtin.user:
-    name: "{{ deploy_user | default(ansible_user) }}"
+    name: "{{ item }}"
     groups: docker
     append: true
-  ignore_errors: true
-  when: deploy_user is defined or ansible_user is defined
-  tags: [docker, vpn]
+  loop: "{{ docker_users }}"
+  tags: [docker]
+
+- name: Apply Docker restarts before services start
+  ansible.builtin.meta: flush_handlers
+  tags: [docker]

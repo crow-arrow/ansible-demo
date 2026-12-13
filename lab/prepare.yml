@@ -1,0 +1,222 @@
+---
+# Lab-only preparation, run by 'make lab-up' before family-cloud.yml:
+#   family-cloud  disk C (loop device), the cold-c repository on it, and
+#                 sample "photos" in /mnt/data with saved checksums
+#   backup        disk B (loop device)
+# The roles then treat both disks like real ones: fstab by UUID.
+#
+#   ansible-playbook -i lab/inventory.yml lab/prepare.yml
+#
+# Targets only the group "lab", so it is a no-op on any other inventory.
+
+- name: Prepare the lab disks
+  hosts: lab
+  become: true
+  # The address assert runs first, on the control machine, before any SSH
+  # connection is tried. Facts are gathered after it.
+  gather_facts: false
+
+  vars:
+    lab_disk_dir: /var/lib/lab
+    lab_disk_image: "{{ lab_disk_dir }}/disk-{{ 'b' if 'backup_server' in group_names else 'c' }}.img"
+    lab_disk_size: 2G
+    # Fixed lab UUID from lab/group_vars, the same value the roles mount.
+    lab_disk_uuid: >-
+      {{ (backup_server_disk.src if 'backup_server' in group_names
+          else (backrest_fstab_mounts | first).src) | regex_replace('^UUID=', '') }}
+
+  tasks:
+    - name: Require the VM addresses
+      ansible.builtin.assert:
+        that:
+          - ansible_host | length > 0
+        fail_msg: "The address of {{ inventory_hostname }} is empty. Run 'make lab-up', or export LAB_IP and LAB_BACKUP_IP, see README.md."
+
+    - name: Create the lab disk directory
+      ansible.builtin.file:
+        path: "{{ lab_disk_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Create the disk image
+      community.general.filesize:
+        path: "{{ lab_disk_image }}"
+        size: "{{ lab_disk_size }}"
+        sparse: true
+        owner: root
+        group: root
+        mode: "0600"
+
+    # A loop device disappears on reboot; this unit attaches it again before
+    # the filesystems are mounted, like a disk that is plugged in.
+    - name: Install the loop disk script
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/lab-disks
+        owner: root
+        group: root
+        mode: "0755"
+        content: |
+          #!/bin/bash
+          # Lab only: attach the file-backed lab disks as loop devices.
+          set -euo pipefail
+          for image in {{ lab_disk_dir }}/disk-*.img; do
+            [[ -e "$image" ]] || continue
+            losetup -j "$image" | grep -q . || losetup --find "$image"
+          done
+          udevadm settle
+
+    - name: Install the loop disk unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/lab-disks.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Attach the lab loop disks (lab only)
+          DefaultDependencies=no
+          After=systemd-udevd.service
+          Before=local-fs-pre.target
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/usr/local/sbin/lab-disks
+
+          [Install]
+          WantedBy=local-fs-pre.target
+
+    - name: Attach the lab disk
+      ansible.builtin.systemd:
+        name: lab-disks.service
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Find the loop device of the lab disk
+      ansible.builtin.command: losetup -j {{ lab_disk_image }} -n -O NAME
+      register: lab_loop
+      changed_when: false
+      failed_when: lab_loop.stdout | length == 0
+
+    - name: Format the lab disk with its fixed UUID
+      community.general.filesystem:
+        dev: "{{ lab_loop.stdout_lines | first }}"
+        fstype: ext4
+        opts: "-U {{ lab_disk_uuid }}"
+
+- name: Prepare the family cloud test data and repository
+  hosts: family_cloud
+  become: true
+
+  vars:
+    lab_disk_uuid: "{{ (backrest_fstab_mounts | first).src | regex_replace('^UUID=', '') }}"
+    lab_cold_mount: "{{ (backrest_fstab_mounts | first).path }}"
+    lab_cold_repo: "{{ backrest_repos | selectattr('id', 'equalto', 'cold-c') | map(attribute='uri') | first }}"
+    # Owner of the repository files: the default backrest_user of the role.
+    lab_backrest_user: backup
+    # Sample "photos": random, incompressible files in folders per year.
+    lab_photo_years: [2023, 2024, 2025]
+    lab_photos_per_year: 10
+    lab_photo_size_mb: 10
+    lab_checksum_file: /var/lib/lab/photos.sha256
+
+  tasks:
+    - name: Create sample photos and save their checksums
+      ansible.builtin.shell: |
+        set -euo pipefail
+        for year in {{ lab_photo_years | join(' ') }}; do
+          mkdir -p "/mnt/data/photos/$year"
+          for i in $(seq -w 1 {{ lab_photos_per_year }}); do
+            head -c {{ lab_photo_size_mb }}M /dev/urandom > "/mnt/data/photos/$year/IMG_$i.jpg"
+          done
+        done
+        cd /mnt/data
+        find photos -type f -print0 | sort -z | xargs -0 sha256sum > {{ lab_checksum_file }}
+      args:
+        executable: /bin/bash
+        creates: "{{ lab_checksum_file }}"
+
+    # restic only for this one-time step; Backrest brings its own restic.
+    - name: Install restic to create the cold-c repository
+      ansible.builtin.apt:
+        name: restic
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Create the mountpoint of disk C
+      ansible.builtin.file:
+        path: "{{ lab_cold_mount }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Create the cold-c repository on disk C
+      # The user "backup" has the root-owned home /var/backups, where Ansible
+      # cannot create its temporary directory. /tmp works for any user.
+      vars:
+        ansible_remote_tmp: /tmp
+      block:
+        - name: Mount disk C for the setup
+          ansible.posix.mount:
+            path: "{{ lab_cold_mount }}"
+            src: "UUID={{ lab_disk_uuid }}"
+            fstype: ext4
+            state: ephemeral
+
+        - name: Create the repository directory
+          ansible.builtin.file:
+            path: "{{ lab_cold_repo }}"
+            state: directory
+            owner: "{{ lab_backrest_user }}"
+            group: "{{ lab_backrest_user }}"
+            mode: "0700"
+
+        - name: Initialize the repository
+          ansible.builtin.command: restic -r {{ lab_cold_repo }} init
+          args:
+            creates: "{{ lab_cold_repo }}/config"
+          environment:
+            RESTIC_PASSWORD: "{{ lab_test_password }}"
+            RESTIC_CACHE_DIR: /tmp/lab-restic-cache
+          become: true
+          become_user: "{{ lab_backrest_user }}"
+          no_log: true
+
+        - name: Read the repository id
+          ansible.builtin.command: restic -r {{ lab_cold_repo }} cat config --json
+          environment:
+            RESTIC_PASSWORD: "{{ lab_test_password }}"
+            RESTIC_CACHE_DIR: /tmp/lab-restic-cache
+          become: true
+          become_user: "{{ lab_backrest_user }}"
+          register: lab_cold_config
+          changed_when: false
+          no_log: true
+      always:
+        - name: Unmount disk C again
+          ansible.posix.mount:
+            path: "{{ lab_cold_mount }}"
+            state: unmounted
+
+    # Backrest needs the id of a repository it must not initialize itself.
+    # Written on the control machine, in gitignored lab/.state.
+    - name: Create the lab state directory on the control machine
+      ansible.builtin.file:
+        path: "{{ inventory_dir }}/.state"
+        state: directory
+        mode: "0755"
+      delegate_to: localhost
+      become: false
+
+    - name: Save the repository id for lab/group_vars
+      ansible.builtin.copy:
+        dest: "{{ inventory_dir }}/.state/cold-c.guid"
+        content: "{{ (lab_cold_config.stdout | from_json).id }}\n"
+        mode: "0644"
+      delegate_to: localhost
+      become: false

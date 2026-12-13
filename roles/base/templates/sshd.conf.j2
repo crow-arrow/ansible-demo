@@ -1,0 +1,15 @@
+# Managed by Ansible (base role). Files in sshd_config.d are read before
+# sshd_config, and the first value wins.
+Port {{ base_ssh_port }}
+PermitRootLogin no
+MaxAuthTries {{ base_ssh_max_auth_tries }}
+PermitEmptyPasswords no
+PubkeyAuthentication yes
+{% if base_ssh_lockdown | bool %}
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+{% endif %}
+X11Forwarding no
+{% if base_ssh_allow_users | length > 0 %}
+AllowUsers {{ base_ssh_allow_users | join(' ') }}
+{% endif %}

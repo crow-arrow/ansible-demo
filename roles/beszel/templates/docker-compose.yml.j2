@@ -1,0 +1,15 @@
+# Managed by Ansible - Beszel hub. The agent runs as a systemd service.
+services:
+  beszel:
+    image: {{ beszel_hub_image }}
+    container_name: beszel
+    restart: unless-stopped
+    env_file:
+      - hub.env
+    ports:
+      - "{{ beszel_hub_bind }}:{{ beszel_hub_port }}:8090"
+{% if beszel_hub_bind not in ['127.0.0.1', 'localhost'] %}
+      - "127.0.0.1:{{ beszel_hub_port }}:8090"
+{% endif %}
+    volumes:
+      - ./beszel_data:/beszel_data

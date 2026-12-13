@@ -1,0 +1,241 @@
+---
+- name: Require a published checksum for this architecture
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['architecture'] in backup_server_arch_map
+      - ansible_facts['architecture'] in backup_server_checksums
+    fail_msg: "rest-server {{ backup_server_version }} is pinned for x86_64 and aarch64. This host is {{ ansible_facts['architecture'] }}."
+  tags: [backup_server]
+
+# The loops below run over names only: hashes and passwords never reach the output.
+- name: Require at least one client user
+  ansible.builtin.assert:
+    that:
+      - backup_server_users | length > 0
+      - backup_server_users | map(attribute='name') | select | list | length == backup_server_users | length
+      - backup_server_users | map(attribute='password_bcrypt') | select | list | length == backup_server_users | length
+    fail_msg: "Each backup_server_users item needs name and password_bcrypt."
+  no_log: true
+  tags: [backup_server]
+
+- name: Require a path and a password for every maintained repository
+  ansible.builtin.assert:
+    that:
+      - backup_server_maintenance_repos | map(attribute='path') | select | list | length == backup_server_maintenance_repos | length
+      - backup_server_maintenance_repos | map(attribute='password') | select | list | length == backup_server_maintenance_repos | length
+    fail_msg: "Each backup_server_maintenance_repos item needs path and password."
+  when: backup_server_maintenance_enabled | bool
+  no_log: true
+  tags: [backup_server]
+
+- name: Install restic for server-side maintenance
+  ansible.builtin.apt:
+    name: restic
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: backup_server_maintenance_enabled | bool
+  tags: [backup_server]
+
+- name: Create the repository group
+  ansible.builtin.group:
+    name: "{{ backup_server_group }}"
+    system: true
+  tags: [backup_server]
+
+- name: Create the repository user
+  ansible.builtin.user:
+    name: "{{ backup_server_user }}"
+    group: "{{ backup_server_group }}"
+    home: /nonexistent
+    create_home: false
+    shell: /usr/sbin/nologin
+    system: true
+    password_lock: true
+  tags: [backup_server]
+
+- name: Mount the repository disk
+  ansible.posix.mount:
+    src: "{{ backup_server_disk.src }}"
+    path: "{{ backup_server_mount }}"
+    fstype: "{{ backup_server_disk.fstype }}"
+    opts: "{{ backup_server_disk.opts | default('defaults') }}"
+    state: mounted
+  when: backup_server_disk | length > 0
+  tags: [backup_server]
+
+- name: Check the repository disk is mounted
+  ansible.builtin.command: mountpoint -q {{ backup_server_mount }}
+  register: backup_server_mount_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: [backup_server]
+
+- name: Refuse to store repositories on the root filesystem
+  ansible.builtin.assert:
+    that:
+      - backup_server_mount_check.rc == 0
+    fail_msg: "{{ backup_server_mount }} is not a mount point. Attach the backup disk or set backup_server_disk."
+  # In check mode a disk listed in backup_server_disk is not really mounted.
+  when: not (ansible_check_mode and backup_server_disk | length > 0)
+  tags: [backup_server]
+
+- name: Create the repository directory
+  ansible.builtin.file:
+    path: "{{ backup_server_data_dir }}"
+    state: directory
+    owner: "{{ backup_server_user }}"
+    group: "{{ backup_server_group }}"
+    mode: "0700"
+  tags: [backup_server]
+
+- name: Create the rest-server directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ backup_server_lib }}"
+    - "{{ backup_server_lib }}/{{ backup_server_version }}"
+  tags: [backup_server]
+
+- name: Download the rest-server archive
+  vars:
+    backup_server_archive: "rest-server_{{ backup_server_version }}_linux_{{ backup_server_arch_map[ansible_facts['architecture']] }}"
+  ansible.builtin.get_url:
+    url: "https://github.com/restic/rest-server/releases/download/v{{ backup_server_version }}/{{ backup_server_archive }}.tar.gz"
+    dest: "{{ backup_server_lib }}/{{ backup_server_archive }}.tar.gz"
+    checksum: "{{ backup_server_checksums[ansible_facts['architecture']] }}"
+    mode: "0644"
+  tags: [backup_server]
+
+- name: Extract rest-server
+  vars:
+    backup_server_archive: "rest-server_{{ backup_server_version }}_linux_{{ backup_server_arch_map[ansible_facts['architecture']] }}"
+  ansible.builtin.unarchive:
+    src: "{{ backup_server_lib }}/{{ backup_server_archive }}.tar.gz"
+    dest: "{{ backup_server_lib }}/{{ backup_server_version }}"
+    remote_src: true
+    extra_opts: [--strip-components=1]
+    creates: "{{ backup_server_lib }}/{{ backup_server_version }}/rest-server"
+  tags: [backup_server]
+
+- name: Install the rest-server binary
+  ansible.builtin.copy:
+    src: "{{ backup_server_lib }}/{{ backup_server_version }}/rest-server"
+    dest: "{{ backup_server_bin }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart rest-server
+  tags: [backup_server]
+
+- name: Create the secrets directory
+  ansible.builtin.file:
+    path: "{{ backup_server_secrets_dir }}"
+    state: directory
+    owner: root
+    group: "{{ backup_server_group }}"
+    mode: "0750"
+  tags: [backup_server]
+
+# rest-server reloads the file when it changes: no restart needed.
+- name: Write the client password hashes
+  ansible.builtin.template:
+    src: htpasswd.j2
+    dest: "{{ backup_server_htpasswd_file }}"
+    owner: root
+    group: "{{ backup_server_group }}"
+    mode: "0640"
+  no_log: true
+  tags: [backup_server]
+
+- name: Install the rest-server service
+  ansible.builtin.template:
+    src: rest-server.service.j2
+    dest: /etc/systemd/system/rest-server.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart rest-server
+  tags: [backup_server]
+
+- name: Enable and start rest-server
+  ansible.builtin.systemd:
+    name: rest-server
+    enabled: true
+    state: started
+    daemon_reload: true
+  tags: [backup_server]
+
+- name: Apply service restarts
+  ansible.builtin.meta: flush_handlers
+  tags: [backup_server]
+
+# --- maintenance -----------------------------------------------------------
+
+- name: Write the repository password files
+  ansible.builtin.copy:
+    dest: "{{ backup_server_secrets_dir }}/{{ item.path | replace('/', '-') }}.pass"
+    content: "{{ item.password }}\n"
+    owner: "{{ backup_server_user }}"
+    group: "{{ backup_server_group }}"
+    mode: "0600"
+  loop: "{{ backup_server_maintenance_repos }}"
+  when: backup_server_maintenance_enabled | bool
+  no_log: true
+  tags: [backup_server]
+
+- name: Install the maintenance script
+  ansible.builtin.template:
+    src: backup-server-maintenance.sh.j2
+    dest: "{{ backup_server_maintenance_script }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when: backup_server_maintenance_enabled | bool
+  tags: [backup_server]
+
+- name: Install the maintenance units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ backup_server_maintenance_units }}"
+  when: backup_server_maintenance_enabled | bool
+  tags: [backup_server]
+
+- name: Enable the maintenance timers
+  ansible.builtin.systemd:
+    name: "backup-server-{{ item }}.timer"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop: [prune, check]
+  when: backup_server_maintenance_enabled | bool
+  tags: [backup_server]
+
+- name: Stop the maintenance timers when maintenance is off
+  ansible.builtin.systemd:
+    name: "backup-server-{{ item }}.timer"
+    enabled: false
+    state: stopped
+  loop: [prune, check]
+  when: not (backup_server_maintenance_enabled | bool)
+  # The units do not exist when maintenance was never enabled.
+  failed_when: false
+  tags: [backup_server]
+
+- name: Remove the maintenance files when maintenance is off
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ backup_server_maintenance_units | map('regex_replace', '^', '/etc/systemd/system/') + [backup_server_maintenance_script] }}"
+  when: not (backup_server_maintenance_enabled | bool)
+  tags: [backup_server]
