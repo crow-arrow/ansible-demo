@@ -1,0 +1,35 @@
+---
+# TEST VALUES for the lab VM "backup". Shared lab settings: lab.yml.
+
+# --- ufw ----------------------------------------------------------------
+ufw_rules:
+  - rule: allow
+    port: 8000
+    proto: tcp
+    from_ip: "{{ hostvars[lab_cloud_host].ansible_host }}"
+    comment: "rest-server: backups from family-cloud only"
+
+# --- backup_server ------------------------------------------------------
+# Disk B: a loop device made by lab/prepare.yml, ext4 with this fixed lab UUID.
+backup_server_disk:
+  src: "UUID=00000000-0000-0000-0000-00000000000b"
+  fstype: ext4
+  opts: "defaults,nofail"
+backup_server_mount: /mnt/backup-b
+backup_server_listen: "{{ ansible_host }}:8000"
+# bcrypt hash of lab_test_password for the rest-server user "family-cloud".
+backup_server_users:
+  - name: family-cloud
+    password_bcrypt: "$2y$10$8bpCytXzKJQXI/AoXRP.MOrZsYXXmq6y4bgjWzFCg6ImKV00nSvkG"
+backup_server_maintenance_repos:
+  - path: family-cloud
+    password: "{{ lab_test_password }}"
+
+# --- beszel (agent only, the hub runs on family-cloud) -------------------
+beszel_hub_enabled: false
+beszel_hub_host: "{{ lab_cloud_host }}"
+beszel_agent_hub_url: "http://{{ hostvars[lab_cloud_host].ansible_host }}:8090"
+beszel_user_email: "admin@example.com"
+beszel_user_password: "{{ lab_test_password }}"
+beszel_agent_extra_filesystems:
+  - { src: /mnt/backup-b, name: disk-b }

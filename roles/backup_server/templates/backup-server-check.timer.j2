@@ -1,0 +1,12 @@
+# Managed by Ansible
+[Unit]
+Description=restic repository maintenance: check
+
+[Timer]
+OnCalendar={{ backup_server_check_schedule }}
+RandomizedDelaySec=15m
+Persistent=true
+Unit=backup-server-maintenance@check.service
+
+[Install]
+WantedBy=timers.target

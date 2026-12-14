@@ -1,0 +1,23 @@
+---
+# TEST VALUES for throwaway lab VMs. They are public on purpose and protect
+# nothing. Never reuse them on a real host: real secrets live in an encrypted
+# vault.yml next to your private inventory.
+
+# One public test password for every login in the lab. The bcrypt hashes in
+# family_cloud.yml and backup_server.yml are hashes of this value.
+lab_test_password: "lab-test-password"
+
+# Host names from lab/inventory.yml, for settings that point at the other VM.
+lab_cloud_host: "{{ groups['family_cloud'] | first }}"
+lab_backup_host: "{{ groups['backup_server'] | first }}"
+
+# --- base ---------------------------------------------------------------
+base_admin_user: admin
+base_admin_pubkey_file: "~/.ssh/id_ed25519.pub"
+# Lab only: no sudo password, so the lab needs no vault.
+base_sudo_nopasswd: true
+# Keep the VM's default user so 'multipass shell' keeps working.
+base_ssh_allow_users:
+  - admin
+  - ubuntu
+base_timezone: Europe/Berlin

@@ -4,40 +4,51 @@
     name: ufw
     state: present
     update_cache: true
-  tags: [ufw, firewall, vpn]
+    cache_valid_time: 3600
+  tags: [ufw, firewall]
 
-- name: Set default incoming policy
-  ansible.builtin.command: "ufw default {{ ufw_default_incoming }} incoming"
-  changed_when: false
-  tags: [ufw, firewall, vpn]
+- name: Allow SSH before anything else
+  community.general.ufw:
+    rule: limit
+    port: "{{ ufw_ssh_port | string }}"
+    proto: tcp
+    comment: ssh
+  tags: [ufw, firewall]
 
-- name: Set default outgoing policy
-  ansible.builtin.command: "ufw default {{ ufw_default_outgoing }} outgoing"
-  changed_when: false
-  tags: [ufw, firewall, vpn]
-
-- name: Apply UFW rules
-  ansible.builtin.command: >-
-    ufw {{ item.rule }}
-    {% if item.name is defined %}"{{ item.name }}"{% endif %}
-    {% if item.port is defined %}{{ item.port }}{% if item.proto is defined %}/{{ item.proto }}{% endif %}{% endif %}
+- name: Apply extra rules
+  community.general.ufw:
+    rule: "{{ item.rule | default('allow') }}"
+    port: "{{ item.port | string if item.port is defined else omit }}"
+    proto: "{{ item.proto | default(omit) }}"
+    from_ip: "{{ item.from_ip | default(omit) }}"
+    to_ip: "{{ item.to_ip | default(omit) }}"
+    interface: "{{ item.interface | default(omit) }}"
+    direction: "{{ item.direction | default(omit) }}"
+    comment: "{{ item.comment | default(omit) }}"
   loop: "{{ ufw_rules }}"
-  changed_when: false
-  tags: [ufw, firewall, vpn]
+  loop_control:
+    label: "{{ item.comment | default(item.port | default('rule')) }}"
+  tags: [ufw, firewall]
+
+- name: Set default policies
+  community.general.ufw:
+    default: "{{ item.policy }}"
+    direction: "{{ item.direction }}"
+  loop:
+    - { direction: incoming, policy: "{{ ufw_default_incoming }}" }
+    - { direction: outgoing, policy: "{{ ufw_default_outgoing }}" }
+    - { direction: routed, policy: "{{ ufw_default_routed }}" }
+  loop_control:
+    label: "{{ item.direction }}={{ item.policy }}"
+  tags: [ufw, firewall]
+
+- name: Set logging level
+  community.general.ufw:
+    logging: "{{ ufw_logging }}"
+  tags: [ufw, firewall]
 
 - name: Enable ufw
-  ansible.builtin.command: "ufw --force enable"
-  when: ufw_enable
-  changed_when: false
-  tags: [ufw, firewall, vpn]
-
-- name: Show ufw status
-  ansible.builtin.command: "ufw status"
-  register: ufw_status
-  changed_when: false
-  tags: [ufw, firewall, vpn]
-
-- name: Print ufw status
-  ansible.builtin.debug:
-    var: ufw_status.stdout_lines
-  tags: [ufw, firewall, vpn]
+  community.general.ufw:
+    state: enabled
+  when: ufw_enable | bool
+  tags: [ufw, firewall]

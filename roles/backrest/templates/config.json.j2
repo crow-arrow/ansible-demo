@@ -1,0 +1,132 @@
+{
+  "version": 6,
+  "instance": {{ backrest_instance | to_json }},
+  "repos": [
+{% for repo in backrest_repos %}
+    {
+      "id": {{ repo.id | to_json }},
+      "uri": {{ repo.uri | to_json }},
+      "guid": {{ repo.guid | default('') | to_json }},
+      "password": {{ repo.password | default('') | to_json }},
+      "env": {{ repo.env | default([]) | to_json }},
+      "flags": {{ repo.flags | default([]) | to_json }},
+      "autoInitialize": {{ repo.auto_initialize | default(true) | to_json }},
+      "prunePolicy": {
+        "schedule": {
+{% if repo.prune | default(backrest_prune) %}
+          "cron": {{ repo.prune_cron | default(backrest_prune_cron) | to_json }},
+          "clock": "CLOCK_LOCAL"
+{% else %}
+          "disabled": true,
+          "clock": "CLOCK_LAST_RUN_TIME"
+{% endif %}
+        },
+        "maxUnusedPercent": {{ repo.prune_unused_percent | default(backrest_prune_unused_percent) }}
+      },
+      "checkPolicy": {
+        "schedule": {
+{% if repo.check | default(backrest_check) %}
+          "cron": {{ repo.check_cron | default(backrest_check_cron) | to_json }},
+          "clock": "CLOCK_LOCAL"
+{% else %}
+          "disabled": true,
+          "clock": "CLOCK_LAST_RUN_TIME"
+{% endif %}
+        }
+      },
+      "forgetPolicy": {
+        "schedule": {
+{% if repo.forget | default(backrest_forget) %}
+          "cron": {{ repo.forget_cron | default(backrest_forget_cron) | to_json }},
+          "clock": "CLOCK_LOCAL"
+{% else %}
+          "disabled": true,
+          "clock": "CLOCK_LAST_RUN_TIME"
+{% endif %}
+        },
+        "retention": {
+          "policyTimeBucketed": {
+            "hourly": {{ repo.forget_hourly | default(backrest_forget_hourly) }},
+            "daily": {{ repo.forget_daily | default(backrest_forget_daily) }},
+            "weekly": {{ repo.forget_weekly | default(backrest_forget_weekly) }},
+            "monthly": {{ repo.forget_monthly | default(backrest_forget_monthly) }},
+            "yearly": {{ repo.forget_yearly | default(backrest_forget_yearly) }}
+          }
+        }
+      },
+      "hooks": [
+{% for hook in repo.hooks | default([]) %}
+        {
+          "conditions": {{ hook.conditions | to_json }},
+          "onError": {{ hook.on_error | default('ON_ERROR_FATAL') | to_json }},
+          "actionCommand": {"command": {{ hook.command | to_json }}}
+        }{% if not loop.last %},{% endif %}
+{% endfor %}
+      ]
+{% if backrest_io_nice | length > 0 or backrest_cpu_nice | length > 0 %}
+      ,"commandPrefix": {
+{% if backrest_io_nice | length > 0 %}
+        "ioNice": {{ backrest_io_nice | to_json }}{% if backrest_cpu_nice | length > 0 %},{% endif %}
+{% endif %}
+{% if backrest_cpu_nice | length > 0 %}
+        "cpuNice": {{ backrest_cpu_nice | to_json }}
+{% endif %}
+      }
+{% endif %}
+    }{% if not loop.last %},{% endif %}
+{% endfor %}
+  ],
+  "plans": [
+{% for plan in backrest_plans %}
+    {
+      "id": {{ plan.id | to_json }},
+      "repo": {{ plan.repo | to_json }},
+      "paths": {{ plan.paths | to_json }},
+      "excludes": {{ plan.excludes | default([]) | to_json }},
+      "schedule": {
+{% if plan.schedule_enabled | default(true) %}
+        "cron": {{ plan.schedule | default(backrest_schedule) | to_json }},
+        "clock": "CLOCK_LOCAL"
+{% else %}
+        "disabled": true,
+        "clock": "CLOCK_LOCAL"
+{% endif %}
+      },
+      "retention": {
+{% if plan.keep_all | default(backrest_keep_all) %}
+        "policyKeepAll": true
+{% else %}
+        "policyTimeBucketed": {
+          "hourly": {{ plan.forget_hourly | default(backrest_forget_hourly) }},
+          "daily": {{ plan.forget_daily | default(backrest_forget_daily) }},
+          "weekly": {{ plan.forget_weekly | default(backrest_forget_weekly) }},
+          "monthly": {{ plan.forget_monthly | default(backrest_forget_monthly) }},
+          "yearly": {{ plan.forget_yearly | default(backrest_forget_yearly) }}
+        }
+{% endif %}
+      },
+      "backup_flags": {{ plan.backup_flags | default([]) | to_json }},
+      "hooks": [
+{% for hook in plan.hooks | default([]) %}
+        {
+          "conditions": {{ hook.conditions | to_json }},
+          "onError": {{ hook.on_error | default('ON_ERROR_FATAL') | to_json }},
+          "actionCommand": {"command": {{ hook.command | to_json }}}
+        }{% if not loop.last %},{% endif %}
+{% endfor %}
+      ]
+    }{% if not loop.last %},{% endif %}
+{% endfor %}
+  ],
+  "auth": {
+    "disabled": {{ backrest_auth_disabled | to_json }},
+    "users": [
+{% for user in backrest_users %}
+      {
+        "name": {{ user.name | to_json }},
+        "passwordBcrypt": {{ user.password_bcrypt | to_json }}
+      }{% if not loop.last %},{% endif %}
+{% endfor %}
+    ]
+  }
+}

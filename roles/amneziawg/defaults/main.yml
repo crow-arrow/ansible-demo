@@ -1,0 +1,43 @@
+---
+# Optional exit VPN for untrusted networks (cafes, travel, DPI-filtered
+# countries). It is NOT the way into family services: that is Netbird.
+# Clients need the AmneziaWG / Amnezia VPN app, not stock WireGuard.
+amneziawg_enabled: false
+
+amneziawg_image: "ghcr.io/w0rng/amnezia-wg-easy:14"
+amneziawg_project_dir: /opt/amneziawg
+amneziawg_host: ""            # public DNS name or IP clients connect to
+amneziawg_port_udp: 51820
+amneziawg_ui_port: 51821      # bound to 127.0.0.1 only; use an SSH tunnel
+amneziawg_default_dns: "1.1.1.1, 9.9.9.9"
+amneziawg_mtu: 1280
+amneziawg_allowed_ips: "0.0.0.0/0"
+amneziawg_persistent_keepalive: 25
+amneziawg_default_address: "10.8.0.x"
+amneziawg_subnet: "10.8.0.0/24"
+
+# Exit-only: VPN clients reach the internet but not the LAN, the Docker
+# networks or the Netbird overlay (where Immich lives).
+amneziawg_block_private_ranges: true
+amneziawg_blocked_ranges:
+  - 10.0.0.0/8
+  - 172.16.0.0/12
+  - 192.168.0.0/16
+  - 100.64.0.0/10
+
+# UI password comes from vault. Fixed bcrypt salt keeps the hash idempotent:
+# exactly 22 characters from [./A-Za-z0-9].
+amneziawg_ui_password: "{{ vault_amneziawg_ui_password | default('') }}"
+amneziawg_bcrypt_salt: "ExampleSaltValue000001"
+
+# Obfuscation parameters. Placeholders: set your own unique H1-H4
+# (not 1-4, those are vanilla WireGuard) before a real deploy.
+amneziawg_jc: 5
+amneziawg_jmin: 50
+amneziawg_jmax: 1000
+amneziawg_s1: 68
+amneziawg_s2: 136
+amneziawg_h1: 100000001
+amneziawg_h2: 100000002
+amneziawg_h3: 100000003
+amneziawg_h4: 100000004

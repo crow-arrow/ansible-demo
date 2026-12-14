@@ -1,0 +1,28 @@
+[Unit]
+Description=Backrest
+After=network-online.target
+Wants=network-online.target
+# No mount conditions: Backrest runs all the time (nightly plans to remote
+# repositories). Cold-storage disks are mounted by the orchestrator only.
+
+[Service]
+Type=simple
+User={{ backrest_user }}
+Group={{ backrest_group }}
+WorkingDirectory={{ backrest_home }}
+Environment="HOME={{ backrest_home }}"
+Environment="BACKREST_CONFIG={{ backrest_config_file }}"
+Environment="BACKREST_DATA={{ backrest_data_dir }}"
+Environment="BACKREST_PORT={{ backrest_bind }}"
+Environment="TZ={{ backrest_timezone }}"
+ExecStart={{ backrest_bin }}
+# A backup must read every file, whoever owns it. This capability lets
+# Backrest and the restic it runs read any file and list any directory,
+# but not write, change owners or do anything else root can.
+AmbientCapabilities=CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

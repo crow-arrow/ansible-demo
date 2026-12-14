@@ -1,0 +1,92 @@
+---
+# Non-secret settings. Secrets are vault_* variables in vault.yml.
+
+# --- base ---------------------------------------------------------------
+# First run on a fresh host: connect with the provider's user instead, e.g.
+#   ansible-playbook family-cloud.yml -u ubuntu --tags base
+base_admin_user: admin
+base_admin_pubkey_file: "~/.ssh/id_ed25519.pub"
+base_admin_password_salt: "ChangeMeSalt0001"   # 16 chars of [./A-Za-z0-9]
+base_timezone: UTC
+ansible_become_password: "{{ vault_admin_password }}"
+
+# --- ufw ----------------------------------------------------------------
+ufw_rules: []
+
+# --- amneziawg (optional exit VPN, off by default) -----------------------
+amneziawg_enabled: false
+amneziawg_host: vpn.example.com
+amneziawg_bcrypt_salt: "ExampleSaltValue000001"
+# Pick your own unique values before enabling.
+amneziawg_h1: 100000001
+amneziawg_h2: 100000002
+amneziawg_h3: 100000003
+amneziawg_h4: 100000004
+
+# --- backrest -----------------------------------------------------------
+# Backrest runs all the time. Two copies of /mnt/data (disk A):
+#   nightly-b  Backrest schedule, to the backup server (rest-server, append-only)
+#   weekly-c   cold disk C, in fstab with noauto: the orchestrator mounts it,
+#              runs the plan, prunes, checks monthly and unmounts it again.
+backrest_fstab_mounts:
+  - { src: "UUID=00000000-0000-0000-0000-000000000000", path: /mnt/backup-c, fstype: ext4, opts: "noauto" }
+# Disk A (/mnt/data) too: without it a backup would save an empty directory.
+backrest_required_mounts:
+  - /mnt/data
+  - /mnt/backup-c
+backrest_users:
+  - name: admin
+    password_bcrypt: "{{ vault_backrest_password_bcrypt }}"
+backrest_repos:
+  - id: remote-b
+    # The backup server's Netbird IP once that role lands.
+    uri: "rest:http://192.0.2.20:8000/family-cloud/"
+    password: "{{ vault_restic_remote_password }}"
+    env:
+      - "RESTIC_REST_USERNAME=family-cloud"
+      - "RESTIC_REST_PASSWORD={{ vault_backup_server_family_cloud_password }}"
+    auto_initialize: true
+  # Initialize once with the disk attached (restic -r /mnt/backup-c/restic init),
+  # then set guid to the id from: restic -r /mnt/backup-c/restic cat config --json
+  - id: cold-c
+    uri: /mnt/backup-c/restic
+    password: "{{ vault_restic_password }}"
+    auto_initialize: false
+    guid: "0000000000000000000000000000000000000000000000000000000000000000"
+backrest_plans:
+  - id: nightly-b
+    repo: remote-b
+    paths:
+      - /mnt/data
+    schedule: "0 1 * * *"
+    # Append-only: this host cannot delete snapshots. Retention runs on the backup server.
+    keep_all: true
+    # fsck's recovery folder on the data disk: root-only and of no use in a restore.
+    excludes:
+      - /mnt/data/lost+found
+    backup_flags:
+      - "--one-file-system"
+  - id: weekly-c
+    repo: cold-c
+    paths:
+      - /mnt/data
+    schedule_enabled: false   # only the orchestrator runs it
+    keep_all: false
+    forget_daily: 7
+    forget_weekly: 4
+    forget_monthly: 12
+    forget_yearly: 0
+    # fsck's recovery folder on the data disk: root-only and of no use in a restore.
+    excludes:
+      - /mnt/data/lost+found
+    backup_flags:
+      - "--one-file-system"
+backrest_orchestrator_enabled: true
+backrest_orchestrator_plan: weekly-c
+backrest_orchestrator_api_password: "{{ vault_backrest_api_password }}"
+backrest_orchestrator_cron_enabled: true
+
+# --- beszel -------------------------------------------------------------
+beszel_hub_bind: "127.0.0.1"   # becomes the Netbird IP once that role lands
+beszel_agent_extra_filesystems:
+  - { src: /mnt/data, name: disk-a }

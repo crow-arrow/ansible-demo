@@ -1,0 +1,85 @@
+---
+- name: Validate AmneziaWG settings
+  ansible.builtin.assert:
+    that:
+      - amneziawg_host | length > 0
+      - amneziawg_ui_password | length >= 12
+      - amneziawg_bcrypt_salt is match('^[./A-Za-z0-9]{22}$')
+      - ([amneziawg_h1, amneziawg_h2, amneziawg_h3, amneziawg_h4] | unique | length) == 4
+      - ([amneziawg_h1, amneziawg_h2, amneziawg_h3, amneziawg_h4] | map('int') | min) > 4
+    fail_msg: >-
+      Set amneziawg_host, vault_amneziawg_ui_password (12+ chars),
+      a 22-char amneziawg_bcrypt_salt and four unique H1-H4 values above 4.
+  no_log: true
+  tags: [amneziawg]
+
+- name: Ensure project directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - "{{ amneziawg_project_dir }}"
+    - "{{ amneziawg_project_dir }}/config"
+  tags: [amneziawg]
+
+- name: Write .env
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ amneziawg_project_dir }}/.env"
+    owner: root
+    group: root
+    mode: "0600"
+  register: amneziawg_env
+  no_log: true
+  tags: [amneziawg]
+
+- name: Write docker-compose.yml
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ amneziawg_project_dir }}/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  register: amneziawg_compose
+  tags: [amneziawg]
+
+- name: Start AmneziaWG
+  community.docker.docker_compose_v2:
+    project_src: "{{ amneziawg_project_dir }}"
+    state: present
+    pull: missing
+    recreate: "{{ 'auto' if (amneziawg_env.changed or amneziawg_compose.changed) else 'never' }}"
+  no_log: true
+  tags: [amneziawg]
+
+- name: Allow the AmneziaWG port
+  community.general.ufw:
+    rule: allow
+    port: "{{ amneziawg_port_udp | string }}"
+    proto: udp
+    comment: amneziawg
+  tags: [amneziawg]
+
+- name: Read the UI listener
+  ansible.builtin.shell: |
+    set -o pipefail
+    ss -lntH "sport = :{{ amneziawg_ui_port }}" | awk '{print $4}'
+  args:
+    executable: /bin/bash
+  register: amneziawg_ui_bind
+  changed_when: false
+  failed_when: false
+  when: not ansible_check_mode
+  tags: [amneziawg, check]
+
+- name: Assert the UI is reachable from localhost only
+  ansible.builtin.assert:
+    that:
+      - amneziawg_ui_bind.stdout_lines | length > 0
+      - amneziawg_ui_bind.stdout_lines | reject('match', '^127\.0\.0\.1:') | list | length == 0
+    fail_msg: "wg-easy UI is not bound to 127.0.0.1:{{ amneziawg_ui_port }} only. Got: {{ amneziawg_ui_bind.stdout_lines }}"
+  when: not ansible_check_mode
+  tags: [amneziawg, check]

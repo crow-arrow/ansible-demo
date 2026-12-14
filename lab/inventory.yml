@@ -1,0 +1,15 @@
+---
+# Two throwaway test VMs, created by 'make lab-up'. Their addresses come from
+# LAB_IP and LAB_BACKUP_IP; the Makefile sets both from Multipass.
+lab:
+  vars:
+    ansible_user: ubuntu
+  children:
+    family_cloud:
+      hosts:
+        family-cloud:
+          ansible_host: "{{ lookup('ansible.builtin.env', 'LAB_IP') }}"
+    backup_server:
+      hosts:
+        backup:
+          ansible_host: "{{ lookup('ansible.builtin.env', 'LAB_BACKUP_IP') }}"

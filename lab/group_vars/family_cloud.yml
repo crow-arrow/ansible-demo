@@ -1,0 +1,93 @@
+---
+# TEST VALUES for the lab VM "family-cloud". Shared lab settings: lab.yml.
+
+# --- ufw ----------------------------------------------------------------
+ufw_rules: []
+
+# --- amneziawg ----------------------------------------------------------
+amneziawg_enabled: false
+
+# --- data disk -----------------------------------------------------------
+# Disk A: the original data (photos). In production it is attached before
+# Ansible runs; in the lab lab/prepare.yml makes it a loop device with this
+# fixed UUID and mounts it.
+lab_data_disk:
+  src: "UUID=00000000-0000-0000-0000-00000000000a"
+  path: /mnt/data
+  fstype: ext4
+  opts: "defaults,nofail"
+
+# --- backrest -----------------------------------------------------------
+# Disk C: a loop device made by lab/prepare.yml, ext4 with this fixed lab UUID.
+# noauto: offline except while the orchestrator runs weekly-c.
+backrest_fstab_mounts:
+  - src: "UUID=00000000-0000-0000-0000-00000000000c"
+    path: /mnt/backup-c
+    fstype: ext4
+    opts: "noauto"
+# /mnt/data too: without disk A a backup would save an empty directory.
+backrest_required_mounts:
+  - /mnt/data
+  - /mnt/backup-c
+# base64 of a bcrypt hash of lab_test_password.
+backrest_users:
+  - name: admin
+    password_bcrypt: "JDJiJDEyJG8zLklMVE5JajUxODlKcC95dThVNU83R1FwcWVoYWJLbjU1U0FweGVsM1IvWExVbjlrSG1p"
+backrest_repos:
+  # Disk B on the VM "backup", through rest-server (append-only).
+  - id: remote-b
+    uri: "rest:http://{{ hostvars[lab_backup_host].ansible_host }}:8000/family-cloud/"
+    password: "{{ lab_test_password }}"
+    env:
+      - "RESTIC_REST_USERNAME=family-cloud"
+      - "RESTIC_REST_PASSWORD={{ lab_test_password }}"
+    auto_initialize: true
+  # Disk C. Never auto-initialized: lab/prepare.yml creates the repository
+  # and saves its id in lab/.state (gitignored).
+  - id: cold-c
+    uri: /mnt/backup-c/restic
+    password: "{{ lab_test_password }}"
+    auto_initialize: false
+    guid: "{{ lookup('ansible.builtin.file', inventory_dir ~ '/.state/cold-c.guid', errors='ignore') | default('', true) | trim }}"
+backrest_plans:
+  - id: nightly-b
+    repo: remote-b
+    paths:
+      - /mnt/data
+    schedule: "0 1 * * *"
+    # Append-only: this host cannot delete snapshots. Retention runs on "backup".
+    keep_all: true
+    # fsck's recovery folder on the data disk: root-only and of no use in a restore.
+    excludes:
+      - /mnt/data/lost+found
+    backup_flags:
+      - "--one-file-system"
+  - id: weekly-c
+    repo: cold-c
+    paths:
+      - /mnt/data
+    schedule_enabled: false # only the orchestrator runs it
+    keep_all: false
+    forget_daily: 7
+    forget_weekly: 4
+    forget_monthly: 12
+    forget_yearly: 0
+    # fsck's recovery folder on the data disk: root-only and of no use in a restore.
+    excludes:
+      - /mnt/data/lost+found
+    backup_flags:
+      - "--one-file-system"
+backrest_orchestrator_enabled: true
+backrest_orchestrator_plan: weekly-c
+backrest_orchestrator_api_password: "{{ lab_test_password }}"
+# No cron in the lab: lab/verify.yml runs weekly-c by hand.
+backrest_orchestrator_cron_enabled: false
+
+# --- beszel -------------------------------------------------------------
+# The VM address stands in for the Netbird IP: the agent on "backup"
+# connects to the hub here. Reachable only inside the Multipass network.
+beszel_hub_bind: "{{ ansible_host }}"
+beszel_user_email: "admin@example.com"
+beszel_user_password: "{{ lab_test_password }}"
+beszel_agent_extra_filesystems:
+  - { src: /mnt/data, name: disk-a }

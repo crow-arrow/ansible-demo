@@ -1,0 +1,399 @@
+---
+# Lab scenarios, run by 'make lab-test' after the second deploy:
+#   nightly-b writes to the backup server
+#   weekly-c: mount -> backup -> umount
+#   disk C pulled: weekly-c fails and writes nothing onto /
+#   deleting a snapshot from the client is refused (append-only)
+# plus server-side maintenance and Beszel on both hosts.
+#
+#   ansible-playbook -i lab/inventory.yml lab/verify.yml
+#
+# Targets only the group "lab". Every check fails with a plain message.
+
+- name: Verify what both lab VMs share
+  hosts: lab
+  become: true
+  # No task needs host facts. Without fact gathering the address assert runs
+  # first, on the control machine, before any SSH connection is tried.
+  gather_facts: false
+
+  tasks:
+    - name: Require the VM addresses
+      ansible.builtin.assert:
+        that:
+          - ansible_host | length > 0
+        fail_msg: "The address of {{ inventory_hostname }} is empty. Run 'make lab-test', or export LAB_IP and LAB_BACKUP_IP, see README.md."
+
+    - name: Read the effective sshd settings
+      ansible.builtin.command: sshd -T
+      register: lab_sshd
+      changed_when: false
+
+    - name: Check SSH is key-only without root login
+      ansible.builtin.assert:
+        that:
+          - "'passwordauthentication no' in lab_sshd.stdout_lines"
+          - "'permitrootlogin no' in lab_sshd.stdout_lines"
+        fail_msg: "sshd still allows password or root login."
+        success_msg: "OK: SSH is key-only, root login is off"
+
+    - name: Read the firewall status
+      ansible.builtin.command: ufw status
+      register: lab_ufw
+      changed_when: false
+
+    - name: Check the firewall is on
+      ansible.builtin.assert:
+        that:
+          - "'Status: active' in lab_ufw.stdout"
+        fail_msg: "ufw is not active."
+        success_msg: "OK: ufw is active"
+
+    - name: Read service states
+      ansible.builtin.service_facts:
+
+    - name: Check the Beszel agent runs as a systemd service
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.services['beszel-agent.service'].state | default('') == 'running'
+        fail_msg: "beszel-agent.service is not running. See 'journalctl -u beszel-agent'."
+        success_msg: "OK: beszel-agent.service is running"
+
+- name: Verify the family cloud and run the backup scenarios
+  hosts: family_cloud
+  become: true
+  gather_facts: false
+
+  vars:
+    # Paths come from lab/group_vars, the same values the roles use.
+    lab_cold_disk: "{{ backrest_fstab_mounts | first }}"
+    lab_cold_mount: "{{ lab_cold_disk.path }}"
+    lab_cold_repo: "{{ backrest_repos | selectattr('id', 'equalto', 'cold-c') | map(attribute='uri') | first }}"
+    lab_cold_image: /var/lib/lab/disk-c.img
+    lab_orchestrator: /usr/local/sbin/backrest-orchestrator.sh
+
+  tasks:
+    # The result is the full 'docker inspect', including the container
+    # environment with passwords: never print it.
+    - name: Read the Beszel hub container
+      community.docker.docker_container_info:
+        name: beszel
+      register: lab_hub
+      no_log: true
+
+    - name: Check the Beszel hub is running
+      ansible.builtin.assert:
+        that:
+          - lab_hub.container.State.Running | default(false)
+        fail_msg: "The beszel hub container is not running."
+        success_msg: "OK: Beszel hub is running"
+
+    - name: Check Backrest runs all the time
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.services['backrest.service'].state | default('') == 'running'
+        fail_msg: "backrest.service is not running. See 'journalctl -u backrest'."
+        success_msg: "OK: Backrest is running"
+
+    # --- disk A online, disk C offline and its mountpoint locked --------------
+
+    - name: Read mounted filesystems
+      ansible.builtin.slurp:
+        src: /proc/mounts
+      register: lab_mounts
+
+    - name: Read the attributes of the empty mountpoint
+      ansible.builtin.command: lsattr -d {{ lab_cold_mount }}
+      register: lab_cold_attrs
+      changed_when: false
+
+    - name: Check disk A is mounted at the data path
+      ansible.builtin.assert:
+        that:
+          - lab_data_disk.path in (lab_mounts.content | b64decode).splitlines() | map('split') | map(attribute=1)
+        fail_msg: "Disk A is not mounted at {{ lab_data_disk.path }}: backups would save the root filesystem's empty directory."
+        success_msg: "OK: disk A is mounted at {{ lab_data_disk.path }}"
+
+    - name: Check disk C is offline and its mountpoint is immutable
+      ansible.builtin.assert:
+        that:
+          - lab_cold_mount not in (lab_mounts.content | b64decode).splitlines() | map('split') | map(attribute=1)
+          - "'i' in lab_cold_attrs.stdout.split() | first"
+        fail_msg: "Disk C must be unmounted and {{ lab_cold_mount }} immutable (chattr +i) after a deploy."
+        success_msg: "OK: disk C is offline, {{ lab_cold_mount }} is immutable"
+
+    # --- scenario: nightly-b writes to the backup server ----------------------
+
+    # The same call Backrest's own schedule makes every night. Blocks until done.
+    - name: Run nightly-b through the Backrest API
+      ansible.builtin.uri:
+        url: "http://{{ backrest_bind | default('127.0.0.1:9898') }}/v1.Backrest/Backup"
+        method: POST
+        body_format: json
+        body:
+          value: nightly-b
+        url_username: admin
+        url_password: "{{ lab_test_password }}"
+        force_basic_auth: true
+        timeout: 1800
+      register: lab_nightly
+      changed_when: true
+      no_log: true
+
+    - name: Check nightly-b succeeded
+      ansible.builtin.assert:
+        that:
+          - lab_nightly.status | default(0) == 200
+        fail_msg: "nightly-b failed (HTTP {{ lab_nightly.status | default('no answer') }}). See the Backrest UI or 'journalctl -u backrest'."
+        success_msg: "OK: nightly-b finished"
+
+    # --- scenario: weekly-c mount -> backup -> umount -------------------------
+
+    - name: Run weekly-c through the orchestrator
+      ansible.builtin.command: "{{ lab_orchestrator }}"
+      changed_when: true
+
+    - name: Read mounted filesystems after weekly-c
+      ansible.builtin.slurp:
+        src: /proc/mounts
+      register: lab_mounts_after
+
+    - name: Check the orchestrator released disk C
+      ansible.builtin.assert:
+        that:
+          - lab_cold_mount not in (lab_mounts_after.content | b64decode).splitlines() | map('split') | map(attribute=1)
+        fail_msg: "The orchestrator left {{ lab_cold_mount }} mounted."
+        success_msg: "OK: disk C is offline again after weekly-c"
+
+    - name: Count snapshots on disk C
+      block:
+        - name: Mount disk C read-only to inspect it
+          ansible.posix.mount:
+            path: "{{ lab_cold_mount }}"
+            src: "{{ lab_cold_disk.src }}"
+            fstype: "{{ lab_cold_disk.fstype }}"
+            opts: ro
+            state: ephemeral
+
+        - name: Find snapshot files in cold-c
+          ansible.builtin.find:
+            paths: "{{ lab_cold_repo }}/snapshots"
+            file_type: file
+          register: lab_cold_snapshots
+
+        - name: Check weekly-c created a snapshot
+          ansible.builtin.assert:
+            that:
+              - lab_cold_snapshots.matched > 0
+            fail_msg: "No snapshot in {{ lab_cold_repo }}. See /var/log/backrest-orchestrator.log on family-cloud."
+            success_msg: "OK: {{ lab_cold_snapshots.matched }} snapshot(s) in cold-c on disk C"
+      always:
+        - name: Unmount disk C again
+          ansible.posix.mount:
+            path: "{{ lab_cold_mount }}"
+            state: unmounted
+
+    # --- both backups complete without warnings -------------------------------
+
+    # Backrest reports a backup that skipped unreadable files as "completed
+    # with warnings" and the API still answers 200, so check the status itself.
+    - name: Read the latest backup of each plan
+      ansible.builtin.uri:
+        url: "http://{{ backrest_bind | default('127.0.0.1:9898') }}/v1.Backrest/GetOperations"
+        method: POST
+        body_format: json
+        body:
+          selector:
+            planId: "{{ item }}"
+          lastN: 20
+        url_username: admin
+        url_password: "{{ lab_test_password }}"
+        force_basic_auth: true
+      loop: [nightly-b, weekly-c]
+      register: lab_plan_ops
+      no_log: true
+
+    # Only plan names and statuses: the loop below must not carry the request
+    # with its password, which -v or a failure would print. Scheduled runs are
+    # listed ahead as STATUS_PENDING, so only finished backups count.
+    - name: Keep the status of the latest backup of each plan
+      ansible.builtin.set_fact:
+        lab_backup_statuses: >-
+          {%- set out = [] -%}
+          {%- for result in lab_plan_ops.results -%}
+          {%- set backups = result.json.operations | default([])
+                | selectattr('operationBackup', 'defined')
+                | rejectattr('status', 'in', ['STATUS_PENDING', 'STATUS_INPROGRESS'])
+                | sort(attribute='unixTimeStartMs') | list -%}
+          {%- set _ = out.append({'plan': result.item,
+                'status': (backups | last).status if backups else 'no finished backup'}) -%}
+          {%- endfor -%}
+          {{ out }}
+
+    - name: Check each backup completed without warnings
+      ansible.builtin.assert:
+        that:
+          - item.status == 'STATUS_SUCCESS'
+        fail_msg: >-
+          The latest finished {{ item.plan }} backup has status {{ item.status }}.
+          STATUS_WARNING means files were skipped. See the operation in the Backrest UI.
+        success_msg: "OK: {{ item.plan }} completed without warnings"
+      loop: "{{ lab_backup_statuses }}"
+      loop_control:
+        label: "{{ item.plan }}"
+
+    # --- scenario: disk C pulled -----------------------------------------------
+
+    - name: Pull disk C and run weekly-c without it
+      block:
+        - name: Find the loop device of disk C
+          ansible.builtin.command: losetup -j {{ lab_cold_image }} -n -O NAME
+          register: lab_cold_loop
+          changed_when: false
+          failed_when: lab_cold_loop.stdout | length == 0
+
+        - name: Detach disk C
+          ansible.builtin.command: losetup -d {{ lab_cold_loop.stdout_lines | first }}
+          changed_when: true
+
+        - name: Run weekly-c with disk C missing
+          ansible.builtin.command: "{{ lab_orchestrator }}"
+          register: lab_pulled_run
+          changed_when: false
+          failed_when: false
+
+        - name: Look for files written in place of disk C
+          ansible.builtin.find:
+            paths: "{{ lab_cold_mount }}"
+            hidden: true
+            file_type: any
+          register: lab_pulled_files
+
+        - name: Check weekly-c failed without writing onto the root filesystem
+          ansible.builtin.assert:
+            that:
+              - lab_pulled_run.rc != 0
+              # It must stop at the mount, before Backrest is asked to back up.
+              - "'failed to mount' in (lab_pulled_run.stdout + lab_pulled_run.stderr)"
+              - lab_pulled_files.matched == 0
+            fail_msg: >-
+              With disk C pulled weekly-c must fail at the mount and leave {{ lab_cold_mount }} empty.
+              Exit code {{ lab_pulled_run.rc }}, {{ lab_pulled_files.matched }} file(s) found.
+            success_msg: "OK: weekly-c stopped at the mount with disk C pulled, nothing written onto /"
+      always:
+        - name: Plug disk C back in
+          ansible.builtin.systemd:
+            name: lab-disks.service
+            state: restarted
+
+- name: Verify the backup server
+  hosts: backup_server
+  become: true
+  gather_facts: false
+
+  vars:
+    # Role defaults are not visible here: backup_server_mount comes from
+    # lab/group_vars, "restic" is the default backup_server_data_dir below it.
+    lab_remote_repo: "{{ backup_server_mount }}/restic/family-cloud"
+
+  tasks:
+    - name: Read service states
+      ansible.builtin.service_facts:
+
+    - name: Check rest-server is running
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.services['rest-server.service'].state | default('') == 'running'
+        fail_msg: "rest-server is not running. See 'journalctl -u rest-server' on backup."
+        success_msg: "OK: rest-server is running"
+
+    - name: Find snapshot files in remote-b
+      ansible.builtin.find:
+        paths: "{{ lab_remote_repo }}/snapshots"
+        file_type: file
+      register: lab_remote_snapshots
+
+    - name: Check nightly-b created a snapshot on disk B
+      ansible.builtin.assert:
+        that:
+          - lab_remote_snapshots.matched > 0
+        fail_msg: "No snapshot in {{ lab_remote_repo }}. See the Backrest UI on family-cloud."
+        success_msg: "OK: {{ lab_remote_snapshots.matched }} snapshot(s) in remote-b on disk B"
+
+    # --- scenario: append-only -------------------------------------------------
+
+    # family-cloud tries to delete its own snapshot, as an attacker on that
+    # host would. Append-only mode must refuse with 403.
+    - name: Try to delete a snapshot from family-cloud
+      ansible.builtin.uri:
+        url: "http://{{ backup_server_listen }}/family-cloud/snapshots/{{ (lab_remote_snapshots.files | first).path | basename }}"
+        method: DELETE
+        url_username: family-cloud
+        url_password: "{{ lab_test_password }}"
+        force_basic_auth: true
+        status_code: [200, 204, 401, 403, 404]
+      delegate_to: "{{ lab_cloud_host }}"
+      register: lab_delete_attempt
+      no_log: true
+
+    - name: Check append-only mode refused the delete
+      ansible.builtin.assert:
+        that:
+          - lab_delete_attempt.status | default(0) == 403
+        fail_msg: "Expected HTTP 403 for the delete, got {{ lab_delete_attempt.status | default('no answer') }}. 200/204 means append-only is off."
+        success_msg: "OK: append-only refused the delete (HTTP 403)"
+
+    # --- server-side maintenance ---------------------------------------------
+
+    # A oneshot service: starting it waits until it ends, and the task fails
+    # when the run fails. Details: journalctl -u backup-server-maintenance@<name>.
+    - name: Run the server-side maintenance (prune, then check)
+      ansible.builtin.systemd:
+        name: "backup-server-maintenance@{{ item }}.service"
+        state: started
+      loop: [prune, check]
+      changed_when: true
+
+    # --- beszel: the hub sees both hosts ------------------------------------
+
+    - name: Log in to the Beszel hub
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:8090/api/collections/users/auth-with-password"
+        method: POST
+        body_format: json
+        body:
+          identity: "{{ beszel_user_email }}"
+          password: "{{ beszel_user_password }}"
+      delegate_to: "{{ lab_cloud_host }}"
+      register: lab_hub_login
+      failed_when: false
+      no_log: true
+
+    # The agent may need a few seconds to connect after a deploy.
+    - name: Wait until both systems report to the hub
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:8090/api/collections/systems/records"
+        headers:
+          Authorization: "{{ lab_hub_login.json.token | default('') }}"
+      delegate_to: "{{ lab_cloud_host }}"
+      register: lab_hub_systems
+      until: lab_hub_systems.json['items'] | default([]) | selectattr('status', 'equalto', 'up') | list | length >= 2
+      retries: 12
+      delay: 5
+      failed_when: false
+      no_log: true
+
+    - name: Check the hub sees both hosts
+      ansible.builtin.assert:
+        that:
+          - lab_systems_up | length >= 2
+        fail_msg: "Systems up in Beszel: {{ lab_systems_up | join(', ') or 'none' }}. Expected family-cloud and backup."
+        success_msg: "OK: Beszel hub sees {{ lab_systems_up | join(', ') }}"
+      vars:
+        lab_systems_up: >-
+          {{ lab_hub_systems.json['items'] | default([])
+             | selectattr('status', 'equalto', 'up') | map(attribute='name') | list }}
+
+    - name: Report the result
+      ansible.builtin.debug:
+        msg: "DONE: all lab checks passed"

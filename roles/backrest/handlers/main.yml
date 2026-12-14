@@ -1,0 +1,10 @@
+---
+- name: Reload systemd mount units
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Restart backrest
+  ansible.builtin.systemd:
+    name: backrest
+    state: restarted
+    daemon_reload: true

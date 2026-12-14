@@ -1,0 +1,47 @@
+---
+# Admin account Ansible connects as after the first run.
+base_admin_user: "{{ ansible_user | default('admin') }}"
+# Public key content (preferred) or a path on the controller.
+base_admin_pubkey: ""
+base_admin_pubkey_file: "~/.ssh/id_ed25519.pub"
+
+# Sudo asks for a password by default. The password lives in vault and is
+# also used as ansible_become_password. Set true only on throwaway lab VMs.
+base_sudo_nopasswd: false
+base_admin_password: "{{ vault_admin_password | default('') }}"
+# Fixed salt keeps the password hash idempotent. 16 chars of [./A-Za-z0-9].
+base_admin_password_salt: "ChangeMeSalt0001"
+
+# Key-only SSH. The role refuses to lock down without an authorized key.
+base_ssh_lockdown: true
+base_ssh_port: 22
+base_ssh_max_auth_tries: 3
+# Only these accounts may log in over SSH. Empty list = no AllowUsers line.
+base_ssh_allow_users:
+  - "{{ base_admin_user }}"
+
+base_timezone: UTC
+base_packages:
+  - curl
+  - ca-certificates
+  - git
+  - vim
+  - htop
+  - fail2ban
+  - unattended-upgrades
+
+base_fail2ban_bantime: 3600
+base_fail2ban_findtime: 600
+base_fail2ban_maxretry: 5
+
+base_unattended_reboot: false
+base_unattended_reboot_time: "04:00"
+
+# ip_forward is left alone on purpose: Docker and VPN roles need it.
+base_sysctl:
+  net.ipv4.conf.all.send_redirects: "0"
+  net.ipv4.conf.default.send_redirects: "0"
+  net.ipv4.conf.all.accept_redirects: "0"
+  net.ipv4.conf.default.accept_redirects: "0"
+  net.ipv4.conf.all.accept_source_route: "0"
+  net.ipv4.tcp_syncookies: "1"

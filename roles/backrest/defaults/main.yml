@@ -1,0 +1,120 @@
+---
+# Override in group_vars/host_vars. Defaults start Backrest on an empty machine.
+backrest_user: backup
+backrest_group: backup
+backrest_home: /var/lib/backrest
+backrest_shell: /usr/sbin/nologin
+
+backrest_version: "1.14.1"
+backrest_arch_map:
+  x86_64: x86_64
+  aarch64: arm64
+backrest_checksums:
+  x86_64: "sha256:acc7835a9c55b3d254f0fa285cacbe87ac912cb7e069d0211924838020e6921c"
+  aarch64: "sha256:b53718cd6e042e7d99538cb652968ab966a5c53fabd556785648ceb13320a320"
+
+backrest_bin: /usr/local/bin/backrest
+backrest_lib: /usr/local/lib/backrest
+backrest_config_file: "{{ backrest_home }}/config.json"
+backrest_data_dir: "{{ backrest_home }}/data"
+
+# Absolute mountpoints that must be up before Backrest starts.
+# Override per host/group when repositories live on external disks.
+backrest_required_mounts: []
+
+# Take ownership of local repository paths for the Backrest service user.
+backrest_manage_repo_owner: true
+
+# Localhost until a server opts into a wider bind address.
+backrest_bind: "127.0.0.1:9898"
+backrest_timezone: UTC
+backrest_instance: "{{ backrest_user }}"
+
+# Auth expects password_bcrypt as base64(bcrypt_hash), not the raw $2b$... string.
+# Example:
+#   python3 -c 'import bcrypt,base64; print(base64.b64encode(bcrypt.hashpw(b"pass", bcrypt.gensalt(rounds=12))).decode())'
+# Auth stays on: anyone on the overlay could otherwise browse every snapshot.
+backrest_auth_disabled: false
+backrest_users: []
+#   - name: admin
+#     password_bcrypt: "{{ vault_backrest_password_bcrypt }}"
+
+# Applied when a repo or plan does not set its own value.
+backrest_schedule: "0 3 * * *"
+backrest_keep_all: true
+backrest_io_nice: ""
+backrest_cpu_nice: ""
+backrest_prune: false
+backrest_prune_cron: "0 4 * * 0"
+backrest_prune_unused_percent: 10
+backrest_check: false
+backrest_check_cron: "0 5 * * 0"
+backrest_forget: false
+backrest_forget_cron: "30 3 * * 0"
+backrest_forget_hourly: 0
+backrest_forget_daily: 7
+backrest_forget_weekly: 4
+backrest_forget_monthly: 6
+backrest_forget_yearly: 1
+
+# Empty until a server lists its own repositories and plans.
+# Leave guid empty: Backrest sets it when it initializes or opens the repository,
+# and later runs keep the stored value. A repo with a guid ignores auto_initialize.
+
+# backrest_repos:
+#   - id: main
+#     uri: /mnt/backup/restic/main
+#     password: ""
+#     guid: ""
+#     auto_initialize: true
+#     flags: []
+#     hooks: []
+backrest_repos: []
+backrest_plans: []
+
+# Cold-storage disks written to fstab with noauto (never mounted at boot).
+# No nofail: it makes a manual mount of a missing disk report success.
+# backrest_fstab_mounts:
+#   - { src: "UUID=xxxx", path: /mnt/backup, fstype: ext4, opts: "noauto" }
+backrest_fstab_mounts: []
+
+# Required mounts whose fstab entry has noauto: cold-storage disks. A deploy
+# does not mount them. The orchestrator mounts one only for its plan run.
+# While a disk is offline its empty mountpoint is immutable (chattr +i), so
+# nothing can be written onto the root filesystem in its place.
+backrest_cold_mounts: >-
+  {{ backrest_fstab_mounts
+     | selectattr('opts', 'search', 'noauto')
+     | map(attribute='path')
+     | select('in', backrest_required_mounts)
+     | list }}
+
+# Cold-storage wrapper for one plan, Backrest keeps running throughout:
+#   mount -> Backup via API (plan retention runs forget) -> prune -> check
+#   (every backrest_orchestrator_check_interval_days) -> umount with retries.
+# The plan's own schedule stays disabled; system cron wakes this script.
+backrest_orchestrator_enabled: false
+backrest_orchestrator_plan: ""
+backrest_orchestrator_mounts: "{{ backrest_cold_mounts }}"
+backrest_orchestrator_script: /usr/local/sbin/backrest-orchestrator.sh
+backrest_orchestrator_env_file: /etc/backrest/orchestrator.env
+backrest_orchestrator_log: /var/log/backrest-orchestrator.log
+backrest_orchestrator_lock: /run/lock/backrest-orchestrator.lock
+# Remembers when the last check ran.
+backrest_orchestrator_state_dir: /var/lib/backrest-orchestrator
+backrest_orchestrator_prune: true
+backrest_orchestrator_check_interval_days: 28
+backrest_orchestrator_umount_retries: 6
+backrest_orchestrator_umount_delay_sec: 10
+backrest_orchestrator_api_url: "http://{{ backrest_bind }}"
+backrest_orchestrator_api_user: "{{ backrest_users[0].name | default('') }}"
+# Plaintext password for Basic Auth (not the bcrypt hash). Required when auth is on.
+backrest_orchestrator_api_password: "{{ vault_backrest_api_password | default('') }}"
+# Upper bound for each step (backup, prune, check).
+backrest_orchestrator_api_timeout_sec: 14400
+backrest_orchestrator_ready_timeout_sec: 120
+backrest_orchestrator_cron_enabled: false
+backrest_orchestrator_cron: "30 2 * * 6"   # Saturday 02:30
+backrest_orchestrator_cron_file: /etc/cron.d/backrest-orchestrator
+# Old cron drop-ins to delete when the orchestrator takes over.
+backrest_orchestrator_remove_cron_files: []

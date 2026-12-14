@@ -1,0 +1,33 @@
+# Managed by Ansible
+[Unit]
+Description=Beszel agent
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+EnvironmentFile={{ beszel_agent_env_file }}
+ExecStart={{ beszel_agent_bin }}
+User={{ beszel_agent_user }}
+Group={{ beszel_agent_user }}
+{% if beszel_agent_smart | bool %}
+SupplementaryGroups=disk
+{% endif %}
+Restart=on-failure
+RestartSec=5
+StateDirectory=beszel-agent
+
+# Sandboxing, as in the upstream installer, plus no new privileges.
+NoNewPrivileges=yes
+KeyringMode=private
+LockPersonality=yes
+ProtectClock=yes
+ProtectHome=read-only
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectSystem=strict
+PrivateTmp=yes
+RemoveIPC=yes
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

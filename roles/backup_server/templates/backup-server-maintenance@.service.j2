@@ -1,0 +1,21 @@
+# Managed by Ansible. Instances: prune (forget + prune), check.
+[Unit]
+Description=restic repository maintenance: %i
+RequiresMountsFor={{ backup_server_data_dir }}
+
+[Service]
+Type=oneshot
+User={{ backup_server_user }}
+Group={{ backup_server_group }}
+ExecStart={{ backup_server_maintenance_script }} %i
+CacheDirectory=backup-server
+Environment=RESTIC_CACHE_DIR=/var/cache/backup-server
+Nice=10
+IOSchedulingClass=idle
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ReadWritePaths={{ backup_server_data_dir }}

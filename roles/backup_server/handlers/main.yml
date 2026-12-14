@@ -1,0 +1,6 @@
+---
+- name: Restart rest-server
+  ansible.builtin.systemd:
+    name: rest-server
+    state: restarted
+    daemon_reload: true

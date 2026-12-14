@@ -1,0 +1,60 @@
+---
+# Offsite restic repositories: rest-server in append-only mode, plus a local
+# maintenance timer (forget, prune, check). Docs: https://github.com/restic/rest-server
+#
+# Append-only: clients add snapshots but cannot delete or overwrite them, so a
+# compromised client cannot wipe its own backups. Retention therefore runs here.
+
+backup_server_version: "0.15.0"
+backup_server_arch_map:
+  x86_64: amd64
+  aarch64: arm64
+# From SHA256SUMS of the release.
+backup_server_checksums:
+  x86_64: "sha256:822e3d7211077305ec358a8c6548ef46307ae53f71bc6a4a6da72ac53e35e007"
+  aarch64: "sha256:1ed250ee1cc6229ca0d22085616292233d9714d4820bf5e4c37e1b29fc4de8ea"
+backup_server_lib: /usr/local/lib/rest-server
+backup_server_bin: /usr/local/bin/rest-server
+
+backup_server_user: restic
+backup_server_group: restic
+
+# Disk that holds the repositories. Mounted at boot (no noauto): clients push
+# at any time. Leave empty when the mount is managed elsewhere; the role still
+# refuses to run unless backup_server_mount is a mount point.
+# backup_server_disk: { src: "UUID=00000000-0000-0000-0000-000000000000", fstype: ext4, opts: "defaults,nofail" }
+backup_server_disk: {}
+backup_server_mount: /mnt/backup-b
+backup_server_data_dir: "{{ backup_server_mount }}/restic"
+
+# The overlay (Netbird) address in production. Never 0.0.0.0 on a public host.
+backup_server_listen: "127.0.0.1:8000"
+backup_server_append_only: true
+# Each user reaches only the repositories under /<user>/.
+backup_server_private_repos: true
+
+# Clients. password_bcrypt is a bcrypt hash, e.g. from: htpasswd -nbBC 10 <name> <password>
+# With private repos the client "family-cloud" uses rest:http://<ip>:8000/family-cloud/
+backup_server_users: []
+#   - name: family-cloud
+#     password_bcrypt: "{{ vault_backup_server_family_cloud_bcrypt }}"
+
+backup_server_secrets_dir: /etc/backup-server
+backup_server_htpasswd_file: "{{ backup_server_secrets_dir }}/htpasswd"
+
+# Server-side maintenance, as the repository owner and directly on the disk
+# (append-only applies to clients only). Repositories that do not exist yet
+# are skipped. Keep both away from the nightly backup window (restic lock).
+backup_server_maintenance_enabled: true
+backup_server_maintenance_script: /usr/local/sbin/backup-server-maintenance.sh
+backup_server_maintenance_repos: []
+#   - path: family-cloud   # relative to backup_server_data_dir
+#     password: "{{ vault_restic_remote_password }}"
+# systemd OnCalendar: forget --prune weekly, check monthly (first Sunday).
+backup_server_prune_schedule: "Sun *-*-* 13:00:00"
+backup_server_check_schedule: "Sun *-*-01..07 15:00:00"
+backup_server_forget_daily: 7
+backup_server_forget_weekly: 4
+backup_server_forget_monthly: 12
+# Share of pack files whose content the monthly check reads.
+backup_server_check_subset: "5%"

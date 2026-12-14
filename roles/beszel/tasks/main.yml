@@ -1,0 +1,267 @@
+---
+- name: Assert at least one Beszel service is enabled
+  ansible.builtin.assert:
+    that:
+      - beszel_hub_enabled | bool or beszel_agent_enabled | bool
+    fail_msg: "Enable beszel_hub_enabled and/or beszel_agent_enabled."
+  tags: [beszel, hub, agent]
+
+- name: Assert admin credentials for hub bootstrap / auto-register
+  ansible.builtin.assert:
+    that:
+      - beszel_user_email | length > 0
+      - beszel_user_password | length > 0
+    fail_msg: >-
+      vault_beszel_user_email and vault_beszel_user_password are required
+      when hub is enabled or agent auto-register is on.
+  when: >-
+    (beszel_hub_enabled | bool)
+    or (beszel_agent_enabled | bool and beszel_agent_auto_register | bool
+        and (beszel_agent_token | length == 0 or beszel_agent_key | length == 0))
+  no_log: true
+  tags: [beszel, hub, agent, register]
+
+# --- hub (Docker Compose) ---------------------------------------------------
+
+- name: Ensure Beszel hub directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ beszel_owner }}"
+    group: "{{ beszel_group }}"
+    mode: "0755"
+  loop:
+    - "{{ beszel_project_dir }}"
+    - "{{ beszel_project_dir }}/beszel_data"
+  when: beszel_hub_enabled | bool
+  tags: [beszel, hub]
+
+- name: Write hub.env
+  ansible.builtin.template:
+    src: hub.env.j2
+    dest: "{{ beszel_project_dir }}/hub.env"
+    owner: "{{ beszel_owner }}"
+    group: "{{ beszel_group }}"
+    mode: "0600"
+  register: beszel_hub_env
+  when: beszel_hub_enabled | bool
+  no_log: true
+  tags: [beszel, hub]
+
+- name: Write docker-compose.yml
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ beszel_project_dir }}/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  register: beszel_compose
+  when: beszel_hub_enabled | bool
+  tags: [beszel, hub]
+
+# remove_orphans drops the agent container of older versions of this role.
+- name: Start Beszel hub
+  community.docker.docker_compose_v2:
+    project_src: "{{ beszel_project_dir }}"
+    state: present
+    pull: missing
+    remove_orphans: true
+    recreate: "{{ 'auto' if (beszel_hub_env.changed | default(false) or beszel_compose.changed | default(false)) else 'never' }}"
+  when: beszel_hub_enabled | bool
+  no_log: true
+  tags: [beszel, hub]
+
+- name: Wait for Beszel hub API
+  ansible.builtin.uri:
+    url: "{{ beszel_api_url }}/api/health"
+    method: GET
+    status_code: [200]
+  register: beszel_hub_health
+  until: beszel_hub_health.status | default(0) == 200
+  retries: "{{ beszel_hub_ready_retries }}"
+  delay: "{{ beszel_hub_ready_delay }}"
+  when:
+    - beszel_hub_enabled | bool
+    - not ansible_check_mode
+  tags: [beszel, hub, register]
+
+# All listeners on the port: with a non-local bind the compose file also
+# publishes 127.0.0.1, so the order of the lines is not fixed.
+- name: Check hub UI bind address
+  ansible.builtin.shell: |
+    set -eo pipefail
+    ss -lnt | awk '$4 ~ /:{{ beszel_hub_port }}$/ {print $4}'
+  args:
+    executable: /bin/bash
+  register: beszel_hub_bind_check
+  changed_when: false
+  failed_when: false
+  when:
+    - beszel_hub_enabled | bool
+    - not ansible_check_mode
+  tags: [beszel, hub, check]
+
+- name: Assert hub is listening on expected bind
+  ansible.builtin.assert:
+    that:
+      - (beszel_hub_bind ~ ':' ~ beszel_hub_port) in (beszel_hub_bind_check.stdout | default(''))
+    fail_msg: >-
+      Beszel hub is not bound to {{ beszel_hub_bind }}:{{ beszel_hub_port }}.
+      Got: {{ beszel_hub_bind_check.stdout | default('(empty)') }}
+  when:
+    - beszel_hub_enabled | bool
+    - not ansible_check_mode
+  tags: [beszel, hub, check]
+
+# --- agent (binary + systemd) ------------------------------------------------
+
+- name: Require a published agent checksum for this architecture
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['architecture'] in beszel_agent_arch_map
+      - ansible_facts['architecture'] in beszel_agent_checksums
+    fail_msg: "beszel-agent {{ beszel_version }} is pinned for x86_64 and aarch64. This host is {{ ansible_facts['architecture'] }}."
+  when: beszel_agent_enabled | bool
+  tags: [beszel, agent]
+
+- name: Install smartmontools for SMART data
+  ansible.builtin.apt:
+    name: smartmontools
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when:
+    - beszel_agent_enabled | bool
+    - beszel_agent_smart | bool
+  tags: [beszel, agent]
+
+- name: Create the agent group
+  ansible.builtin.group:
+    name: "{{ beszel_agent_user }}"
+    system: true
+  when: beszel_agent_enabled | bool
+  tags: [beszel, agent]
+
+- name: Create the agent user
+  ansible.builtin.user:
+    name: "{{ beszel_agent_user }}"
+    group: "{{ beszel_agent_user }}"
+    home: /nonexistent
+    create_home: false
+    shell: /usr/sbin/nologin
+    system: true
+    password_lock: true
+  when: beszel_agent_enabled | bool
+  tags: [beszel, agent]
+
+- name: Create the agent directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ beszel_agent_lib }}", mode: "0755" }
+    - { path: "{{ beszel_agent_lib }}/{{ beszel_version }}", mode: "0755" }
+    - { path: "{{ beszel_agent_env_file | dirname }}", mode: "0700" }
+  when: beszel_agent_enabled | bool
+  tags: [beszel, agent]
+
+- name: Download the agent archive
+  vars:
+    beszel_agent_archive: "beszel-agent_linux_{{ beszel_agent_arch_map[ansible_facts['architecture']] }}.tar.gz"
+  ansible.builtin.get_url:
+    url: "https://github.com/henrygd/beszel/releases/download/v{{ beszel_version }}/{{ beszel_agent_archive }}"
+    dest: "{{ beszel_agent_lib }}/{{ beszel_version }}/{{ beszel_agent_archive }}"
+    checksum: "{{ beszel_agent_checksums[ansible_facts['architecture']] }}"
+    mode: "0644"
+  when: beszel_agent_enabled | bool
+  tags: [beszel, agent]
+
+- name: Extract the agent
+  vars:
+    beszel_agent_archive: "beszel-agent_linux_{{ beszel_agent_arch_map[ansible_facts['architecture']] }}.tar.gz"
+  ansible.builtin.unarchive:
+    src: "{{ beszel_agent_lib }}/{{ beszel_version }}/{{ beszel_agent_archive }}"
+    dest: "{{ beszel_agent_lib }}/{{ beszel_version }}"
+    remote_src: true
+    include: [beszel-agent]
+    creates: "{{ beszel_agent_lib }}/{{ beszel_version }}/beszel-agent"
+  when: beszel_agent_enabled | bool
+  tags: [beszel, agent]
+
+- name: Install the agent binary
+  ansible.builtin.copy:
+    src: "{{ beszel_agent_lib }}/{{ beszel_version }}/beszel-agent"
+    dest: "{{ beszel_agent_bin }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0755"
+  when: beszel_agent_enabled | bool
+  notify: Restart beszel-agent
+  tags: [beszel, agent]
+
+- name: Resolve agent credentials
+  ansible.builtin.include_tasks:
+    file: register.yml
+    apply:
+      tags:
+        - beszel
+        - agent
+        - register
+  when:
+    - beszel_agent_enabled | bool
+    - not ansible_check_mode
+  tags: [beszel, agent, register]
+
+- name: Assert agent credentials are present
+  ansible.builtin.assert:
+    that:
+      - beszel_agent_token | length > 0
+      - beszel_agent_key | length > 0
+    fail_msg: >-
+      Agent TOKEN/KEY missing. Set vault overrides or enable
+      beszel_agent_auto_register with hub admin credentials.
+  when:
+    - beszel_agent_enabled | bool
+    - not ansible_check_mode
+  no_log: true
+  tags: [beszel, agent]
+
+- name: Write the agent environment
+  ansible.builtin.template:
+    src: agent.env.j2
+    dest: "{{ beszel_agent_env_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+  when: beszel_agent_enabled | bool
+  no_log: true
+  notify: Restart beszel-agent
+  tags: [beszel, agent]
+
+- name: Install the agent service
+  ansible.builtin.template:
+    src: beszel-agent.service.j2
+    dest: /etc/systemd/system/beszel-agent.service
+    owner: root
+    group: root
+    mode: "0644"
+  when: beszel_agent_enabled | bool
+  notify: Restart beszel-agent
+  tags: [beszel, agent]
+
+- name: Enable and start the agent
+  ansible.builtin.systemd:
+    name: beszel-agent
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: beszel_agent_enabled | bool
+  tags: [beszel, agent]
+
+- name: Apply agent restarts
+  ansible.builtin.meta: flush_handlers
+  tags: [beszel, agent]
