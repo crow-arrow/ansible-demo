@@ -16,6 +16,11 @@ Environment="BACKREST_DATA={{ backrest_data_dir }}"
 Environment="BACKREST_PORT={{ backrest_bind }}"
 Environment="TZ={{ backrest_timezone }}"
 ExecStart={{ backrest_bin }}
+# A backup must read every file, whoever owns it. This capability lets
+# Backrest and the restic it runs read any file and list any directory,
+# but not write, change owners or do anything else root can.
+AmbientCapabilities=CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
 Restart=on-failure
 RestartSec=5
 

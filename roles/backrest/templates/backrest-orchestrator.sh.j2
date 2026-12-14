@@ -58,8 +58,11 @@ mount_required() {
     if mountpoint -q "$mnt"; then
       continue
     fi
-    # A missing disk fails here, before anything is written.
+    # A missing disk fails here, before anything is written. The exit code of
+    # mount is not enough: with "nofail" in fstab, mount returns 0 for a
+    # missing device. Only mountpoint proves the disk is there.
     mount "$mnt" || die "failed to mount $mnt - is the disk attached?"
+    mountpoint -q "$mnt" || die "failed to mount $mnt - is the disk attached?"
     MOUNTED_BY_US+=("$mnt")
   done
 }

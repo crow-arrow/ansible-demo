@@ -1,9 +1,10 @@
 ---
 # Lab-only preparation, run by 'make lab-up' before family-cloud.yml:
-#   family-cloud  disk C (loop device), the cold-c repository on it, and
-#                 sample "photos" in /mnt/data with saved checksums
-#   backup        disk B (loop device)
-# The roles then treat both disks like real ones: fstab by UUID.
+#   family-cloud  disk A (data, mounted at /mnt/data) with sample "photos"
+#                 and their checksums; disk C (cold) with the cold-c repository
+#   backup        disk B
+# Every disk is a loop device with ext4 and a fixed lab UUID, so the roles
+# treat them like real disks: fstab by UUID.
 #
 #   ansible-playbook -i lab/inventory.yml lab/prepare.yml
 #
@@ -18,12 +19,12 @@
 
   vars:
     lab_disk_dir: /var/lib/lab
-    lab_disk_image: "{{ lab_disk_dir }}/disk-{{ 'b' if 'backup_server' in group_names else 'c' }}.img"
     lab_disk_size: 2G
-    # Fixed lab UUID from lab/group_vars, the same value the roles mount.
-    lab_disk_uuid: >-
-      {{ (backup_server_disk.src if 'backup_server' in group_names
-          else (backrest_fstab_mounts | first).src) | regex_replace('^UUID=', '') }}
+    # Fixed lab UUIDs from lab/group_vars, the same values the roles mount.
+    lab_disks: >-
+      {{ [{'name': 'b', 'src': backup_server_disk.src}] if 'backup_server' in group_names
+         else [{'name': 'a', 'src': lab_data_disk.src},
+               {'name': 'c', 'src': (backrest_fstab_mounts | first).src}] }}
 
   tasks:
     - name: Require the VM addresses
@@ -40,14 +41,17 @@
         group: root
         mode: "0700"
 
-    - name: Create the disk image
+    - name: Create the disk images
       community.general.filesize:
-        path: "{{ lab_disk_image }}"
+        path: "{{ lab_disk_dir }}/disk-{{ item.name }}.img"
         size: "{{ lab_disk_size }}"
         sparse: true
         owner: root
         group: root
         mode: "0600"
+      loop: "{{ lab_disks }}"
+      loop_control:
+        label: "disk {{ item.name | upper }}"
 
     # A loop device disappears on reboot; this unit attaches it again before
     # the filesystems are mounted, like a disk that is plugged in.
@@ -63,7 +67,10 @@
           set -euo pipefail
           for image in {{ lab_disk_dir }}/disk-*.img; do
             [[ -e "$image" ]] || continue
-            losetup -j "$image" | grep -q . || losetup --find "$image"
+            if ! losetup -j "$image" | grep -q .; then
+              losetup --find "$image"
+              echo "attached $image"
+            fi
           done
           udevadm settle
 
@@ -88,32 +95,56 @@
           [Install]
           WantedBy=local-fs-pre.target
 
-    - name: Attach the lab disk
+    - name: Enable the loop disk unit for the next boot
       ansible.builtin.systemd:
         name: lab-disks.service
         enabled: true
-        state: started
         daemon_reload: true
 
-    - name: Find the loop device of the lab disk
-      ansible.builtin.command: losetup -j {{ lab_disk_image }} -n -O NAME
-      register: lab_loop
-      changed_when: false
-      failed_when: lab_loop.stdout | length == 0
+    # The script attaches only images without a loop device, so it also picks
+    # up an image added to a running lab.
+    - name: Attach the lab disks
+      ansible.builtin.command: /usr/local/sbin/lab-disks
+      register: lab_attach
+      changed_when: "'attached' in lab_attach.stdout"
 
-    - name: Format the lab disk with its fixed UUID
+    - name: Read the loop devices of the lab disks
+      ansible.builtin.command: losetup -j {{ lab_disk_dir }}/disk-{{ item.name }}.img -n -O NAME
+      loop: "{{ lab_disks }}"
+      loop_control:
+        label: "disk {{ item.name | upper }}"
+      register: lab_loops
+      changed_when: false
+      failed_when: lab_loops.stdout | length == 0
+
+    - name: Format the lab disks with their fixed UUIDs
       community.general.filesystem:
-        dev: "{{ lab_loop.stdout_lines | first }}"
+        dev: "{{ item.stdout_lines | first }}"
         fstype: ext4
-        opts: "-U {{ lab_disk_uuid }}"
+        opts: "-U {{ item.item.src | regex_replace('^UUID=', '') }}"
+      loop: "{{ lab_loops.results }}"
+      loop_control:
+        label: "disk {{ item.item.name | upper }}"
+
+    # Disk A stays mounted like a real data disk. Disks B and C are left to
+    # the roles: B is mounted by backup_server, C only by the orchestrator.
+    - name: Mount disk A at the data path
+      ansible.posix.mount:
+        src: "{{ lab_data_disk.src }}"
+        path: "{{ lab_data_disk.path }}"
+        fstype: "{{ lab_data_disk.fstype }}"
+        opts: "{{ lab_data_disk.opts }}"
+        state: mounted
+      when: "'family_cloud' in group_names"
 
 - name: Prepare the family cloud test data and repository
   hosts: family_cloud
   become: true
 
   vars:
-    lab_disk_uuid: "{{ (backrest_fstab_mounts | first).src | regex_replace('^UUID=', '') }}"
-    lab_cold_mount: "{{ (backrest_fstab_mounts | first).path }}"
+    lab_cold_disk: "{{ backrest_fstab_mounts | first }}"
+    lab_cold_mount: "{{ lab_cold_disk.path }}"
+    lab_data: "{{ lab_data_disk.path }}"
     lab_cold_repo: "{{ backrest_repos | selectattr('id', 'equalto', 'cold-c') | map(attribute='uri') | first }}"
     # Owner of the repository files: the default backrest_user of the role.
     lab_backrest_user: backup
@@ -121,19 +152,21 @@
     lab_photo_years: [2023, 2024, 2025]
     lab_photos_per_year: 10
     lab_photo_size_mb: 10
-    lab_checksum_file: /var/lib/lab/photos.sha256
+    # On disk A next to the photos: a new disk gets new photos, and a restore
+    # of /mnt/data brings the checksums along.
+    lab_checksum_file: "{{ lab_data }}/photos.sha256"
 
   tasks:
     - name: Create sample photos and save their checksums
       ansible.builtin.shell: |
         set -euo pipefail
         for year in {{ lab_photo_years | join(' ') }}; do
-          mkdir -p "/mnt/data/photos/$year"
+          mkdir -p "{{ lab_data }}/photos/$year"
           for i in $(seq -w 1 {{ lab_photos_per_year }}); do
-            head -c {{ lab_photo_size_mb }}M /dev/urandom > "/mnt/data/photos/$year/IMG_$i.jpg"
+            head -c {{ lab_photo_size_mb }}M /dev/urandom > "{{ lab_data }}/photos/$year/IMG_$i.jpg"
           done
         done
-        cd /mnt/data
+        cd {{ lab_data }}
         find photos -type f -print0 | sort -z | xargs -0 sha256sum > {{ lab_checksum_file }}
       args:
         executable: /bin/bash
@@ -164,8 +197,8 @@
         - name: Mount disk C for the setup
           ansible.posix.mount:
             path: "{{ lab_cold_mount }}"
-            src: "UUID={{ lab_disk_uuid }}"
-            fstype: ext4
+            src: "{{ lab_cold_disk.src }}"
+            fstype: "{{ lab_cold_disk.fstype }}"
             state: ephemeral
 
         - name: Create the repository directory

@@ -29,8 +29,10 @@ amneziawg_h4: 100000004
 #   weekly-c   cold disk C, in fstab with noauto: the orchestrator mounts it,
 #              runs the plan, prunes, checks monthly and unmounts it again.
 backrest_fstab_mounts:
-  - { src: "UUID=00000000-0000-0000-0000-000000000000", path: /mnt/backup-c, fstype: ext4, opts: "noauto,nofail" }
+  - { src: "UUID=00000000-0000-0000-0000-000000000000", path: /mnt/backup-c, fstype: ext4, opts: "noauto" }
+# Disk A (/mnt/data) too: without it a backup would save an empty directory.
 backrest_required_mounts:
+  - /mnt/data
   - /mnt/backup-c
 backrest_users:
   - name: admin
@@ -59,6 +61,9 @@ backrest_plans:
     schedule: "0 1 * * *"
     # Append-only: this host cannot delete snapshots. Retention runs on the backup server.
     keep_all: true
+    # fsck's recovery folder on the data disk: root-only and of no use in a restore.
+    excludes:
+      - /mnt/data/lost+found
     backup_flags:
       - "--one-file-system"
   - id: weekly-c
@@ -71,6 +76,9 @@ backrest_plans:
     forget_weekly: 4
     forget_monthly: 12
     forget_yearly: 0
+    # fsck's recovery folder on the data disk: root-only and of no use in a restore.
+    excludes:
+      - /mnt/data/lost+found
     backup_flags:
       - "--one-file-system"
 backrest_orchestrator_enabled: true
@@ -81,4 +89,4 @@ backrest_orchestrator_cron_enabled: true
 # --- beszel -------------------------------------------------------------
 beszel_hub_bind: "127.0.0.1"   # becomes the Netbird IP once that role lands
 beszel_agent_extra_filesystems:
-  - { src: /mnt/data, name: data }
+  - { src: /mnt/data, name: disk-a }

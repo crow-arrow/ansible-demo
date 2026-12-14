@@ -95,7 +95,7 @@
         fail_msg: "backrest.service is not running. See 'journalctl -u backrest'."
         success_msg: "OK: Backrest is running"
 
-    # --- disk C is offline and its mountpoint is locked -----------------------
+    # --- disk A online, disk C offline and its mountpoint locked --------------
 
     - name: Read mounted filesystems
       ansible.builtin.slurp:
@@ -106,6 +106,13 @@
       ansible.builtin.command: lsattr -d {{ lab_cold_mount }}
       register: lab_cold_attrs
       changed_when: false
+
+    - name: Check disk A is mounted at the data path
+      ansible.builtin.assert:
+        that:
+          - lab_data_disk.path in (lab_mounts.content | b64decode).splitlines() | map('split') | map(attribute=1)
+        fail_msg: "Disk A is not mounted at {{ lab_data_disk.path }}: backups would save the root filesystem's empty directory."
+        success_msg: "OK: disk A is mounted at {{ lab_data_disk.path }}"
 
     - name: Check disk C is offline and its mountpoint is immutable
       ansible.builtin.assert:
@@ -186,6 +193,55 @@
             path: "{{ lab_cold_mount }}"
             state: unmounted
 
+    # --- both backups complete without warnings -------------------------------
+
+    # Backrest reports a backup that skipped unreadable files as "completed
+    # with warnings" and the API still answers 200, so check the status itself.
+    - name: Read the latest backup of each plan
+      ansible.builtin.uri:
+        url: "http://{{ backrest_bind | default('127.0.0.1:9898') }}/v1.Backrest/GetOperations"
+        method: POST
+        body_format: json
+        body:
+          selector:
+            planId: "{{ item }}"
+          lastN: 20
+        url_username: admin
+        url_password: "{{ lab_test_password }}"
+        force_basic_auth: true
+      loop: [nightly-b, weekly-c]
+      register: lab_plan_ops
+      no_log: true
+
+    # Only plan names and statuses: the loop below must not carry the request
+    # with its password, which -v or a failure would print. Scheduled runs are
+    # listed ahead as STATUS_PENDING, so only finished backups count.
+    - name: Keep the status of the latest backup of each plan
+      ansible.builtin.set_fact:
+        lab_backup_statuses: >-
+          {%- set out = [] -%}
+          {%- for result in lab_plan_ops.results -%}
+          {%- set backups = result.json.operations | default([])
+                | selectattr('operationBackup', 'defined')
+                | rejectattr('status', 'in', ['STATUS_PENDING', 'STATUS_INPROGRESS'])
+                | sort(attribute='unixTimeStartMs') | list -%}
+          {%- set _ = out.append({'plan': result.item,
+                'status': (backups | last).status if backups else 'no finished backup'}) -%}
+          {%- endfor -%}
+          {{ out }}
+
+    - name: Check each backup completed without warnings
+      ansible.builtin.assert:
+        that:
+          - item.status == 'STATUS_SUCCESS'
+        fail_msg: >-
+          The latest finished {{ item.plan }} backup has status {{ item.status }}.
+          STATUS_WARNING means files were skipped. See the operation in the Backrest UI.
+        success_msg: "OK: {{ item.plan }} completed without warnings"
+      loop: "{{ lab_backup_statuses }}"
+      loop_control:
+        label: "{{ item.plan }}"
+
     # --- scenario: disk C pulled -----------------------------------------------
 
     - name: Pull disk C and run weekly-c without it
@@ -217,11 +273,13 @@
           ansible.builtin.assert:
             that:
               - lab_pulled_run.rc != 0
+              # It must stop at the mount, before Backrest is asked to back up.
+              - "'failed to mount' in (lab_pulled_run.stdout + lab_pulled_run.stderr)"
               - lab_pulled_files.matched == 0
             fail_msg: >-
-              With disk C pulled weekly-c must fail and leave {{ lab_cold_mount }} empty.
+              With disk C pulled weekly-c must fail at the mount and leave {{ lab_cold_mount }} empty.
               Exit code {{ lab_pulled_run.rc }}, {{ lab_pulled_files.matched }} file(s) found.
-            success_msg: "OK: weekly-c failed with disk C pulled, nothing written onto /"
+            success_msg: "OK: weekly-c stopped at the mount with disk C pulled, nothing written onto /"
       always:
         - name: Plug disk C back in
           ansible.builtin.systemd:

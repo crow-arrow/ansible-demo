@@ -7,6 +7,16 @@ ufw_rules: []
 # --- amneziawg ----------------------------------------------------------
 amneziawg_enabled: false
 
+# --- data disk -----------------------------------------------------------
+# Disk A: the original data (photos). In production it is attached before
+# Ansible runs; in the lab lab/prepare.yml makes it a loop device with this
+# fixed UUID and mounts it.
+lab_data_disk:
+  src: "UUID=00000000-0000-0000-0000-00000000000a"
+  path: /mnt/data
+  fstype: ext4
+  opts: "defaults,nofail"
+
 # --- backrest -----------------------------------------------------------
 # Disk C: a loop device made by lab/prepare.yml, ext4 with this fixed lab UUID.
 # noauto: offline except while the orchestrator runs weekly-c.
@@ -14,8 +24,10 @@ backrest_fstab_mounts:
   - src: "UUID=00000000-0000-0000-0000-00000000000c"
     path: /mnt/backup-c
     fstype: ext4
-    opts: "noauto,nofail"
+    opts: "noauto"
+# /mnt/data too: without disk A a backup would save an empty directory.
 backrest_required_mounts:
+  - /mnt/data
   - /mnt/backup-c
 # base64 of a bcrypt hash of lab_test_password.
 backrest_users:
@@ -45,6 +57,9 @@ backrest_plans:
     schedule: "0 1 * * *"
     # Append-only: this host cannot delete snapshots. Retention runs on "backup".
     keep_all: true
+    # fsck's recovery folder on the data disk: root-only and of no use in a restore.
+    excludes:
+      - /mnt/data/lost+found
     backup_flags:
       - "--one-file-system"
   - id: weekly-c
@@ -57,6 +72,9 @@ backrest_plans:
     forget_weekly: 4
     forget_monthly: 12
     forget_yearly: 0
+    # fsck's recovery folder on the data disk: root-only and of no use in a restore.
+    excludes:
+      - /mnt/data/lost+found
     backup_flags:
       - "--one-file-system"
 backrest_orchestrator_enabled: true
@@ -72,4 +90,4 @@ beszel_hub_bind: "{{ ansible_host }}"
 beszel_user_email: "admin@example.com"
 beszel_user_password: "{{ lab_test_password }}"
 beszel_agent_extra_filesystems:
-  - { src: /mnt/data, name: data }
+  - { src: /mnt/data, name: disk-a }

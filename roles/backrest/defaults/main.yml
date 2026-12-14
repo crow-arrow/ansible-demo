@@ -73,8 +73,9 @@ backrest_repos: []
 backrest_plans: []
 
 # Cold-storage disks written to fstab with noauto (never mounted at boot).
+# No nofail: it makes a manual mount of a missing disk report success.
 # backrest_fstab_mounts:
-#   - { src: "UUID=xxxx", path: /mnt/backup, fstype: ext4, opts: "noauto,nofail" }
+#   - { src: "UUID=xxxx", path: /mnt/backup, fstype: ext4, opts: "noauto" }
 backrest_fstab_mounts: []
 
 # Required mounts whose fstab entry has noauto: cold-storage disks. A deploy

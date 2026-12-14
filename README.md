@@ -77,8 +77,6 @@ ansible-playbook family-cloud.yml --ask-vault-pass --limit backup_server --tags 
 Every download is pinned to a version and checked against a SHA-256 checksum. Admin UIs
 listen on `127.0.0.1` or the private network only.
 
-Not here yet: overlay VPN (Netbird), Immich, a restore drill and email alerts.
-
 ## How to test
 
 Everything runs on two throwaway Ubuntu 24.04 VMs made with [Multipass](https://canonical.com/multipass):
@@ -86,19 +84,13 @@ Everything runs on two throwaway Ubuntu 24.04 VMs made with [Multipass](https://
 Linux and Windows. The lab uses public test values from `lab/group_vars/`: no vault, no real
 secrets, no real host.
 
-What the lab covers:
-
-- `make lab-up` creates both VMs and runs `lab/prepare.yml`: disk C (cold storage) on
-  `family-cloud` and disk B on `backup` as loop devices with ext4, which the roles mount by
-  UUID like real disks; about 300 MB of sample "photos" in `/mnt/data` with saved checksums;
-  the `cold-c` repository on disk C.
-- `make lab-run` deploys `family-cloud.yml`, every role except the optional AmneziaWG.
-- `make lab-test` deploys again and fails if anything changed, then runs `lab/verify.yml`:
-  SSH, firewall and the Beszel agent on both VMs; Backrest running and disk C offline behind
-  an immutable mountpoint; `nightly-b` writes to the backup server; `weekly-c` mounts disk C,
-  backs up and unmounts; with disk C pulled `weekly-c` fails and writes nothing onto `/`;
-  deleting a snapshot from `family-cloud` is refused (append-only); prune and check on the
-  backup server; the Beszel hub sees both hosts.
+- `make lab-up` creates both VMs and their disks (A and C on `family-cloud`, B on `backup`)
+  as loop devices, with sample photos on disk A.
+- `make lab-run` deploys `family-cloud.yml`.
+- `make lab-test` deploys again and fails if anything changed, then runs the scenarios
+  in `lab/verify.yml`: both backups run, the cold disk is offline except during its run,
+  a missing disk makes the backup fail instead of filling `/`, and the backup server
+  refuses to delete snapshots.
 
 The VMs talk over the Multipass network without TLS. In production that traffic goes
 through the overlay VPN; restic encrypts the backup data either way.
@@ -198,7 +190,6 @@ What to expect:
 - `make lab-test` prints `OK: the second deploy changed nothing`, then an `OK:` line per
   check, and ends with `DONE: all lab checks passed`.
 - `make lab-verify` runs only the checks again, without the second deploy.
-  Each run adds a snapshot to disk B and disk C.
 
 ### 3. Clean up
 
@@ -206,8 +197,7 @@ What to expect:
 make lab-destroy
 ```
 
-This deletes both VMs, their SSH host keys in `~/.ssh/known_hosts` and `lab/.state`.
-Cached facts are flushed by the next `make lab-up`.
+This deletes both VMs and their SSH host keys in `~/.ssh/known_hosts`.
 
 ### Any other VM
 
