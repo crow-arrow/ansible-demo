@@ -72,6 +72,12 @@ backrest_forget_yearly: 1
 backrest_repos: []
 backrest_plans: []
 
+# notify-job from the notify role, e.g. /usr/local/bin/notify-job. Empty: none.
+# Every plan reports start, success and failure (warnings count as failure)
+# under its own id. The orchestrator plan reports through the orchestrator,
+# so the whole session counts: mount, backup, prune, check, umount.
+backrest_notify_command: ""
+
 # Cold-storage disks written to fstab with noauto (never mounted at boot).
 # No nofail: it makes a manual mount of a missing disk report success.
 # backrest_fstab_mounts:
@@ -99,7 +105,9 @@ backrest_orchestrator_mounts: "{{ backrest_cold_mounts }}"
 backrest_orchestrator_script: /usr/local/sbin/backrest-orchestrator.sh
 backrest_orchestrator_env_file: /etc/backrest/orchestrator.env
 backrest_orchestrator_log: /var/log/backrest-orchestrator.log
-backrest_orchestrator_lock: /run/lock/backrest-orchestrator.lock
+# Shared with the restore drill. In /run, where only root writes: in the
+# world-writable /run/lock any user could create it first and hold it.
+backrest_orchestrator_lock: /run/backrest-orchestrator.lock
 # Remembers when the last check ran.
 backrest_orchestrator_state_dir: /var/lib/backrest-orchestrator
 backrest_orchestrator_prune: true

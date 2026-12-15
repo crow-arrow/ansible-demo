@@ -1,0 +1,50 @@
+---
+# Hub only. Writes where the hub user's alerts go: the "emails" and
+# "webhooks" lists of its notification settings. Other settings of the user
+# (chart time and so on) stay as they are.
+
+- name: Require the ntfy topic for ntfy alerts
+  ansible.builtin.assert:
+    that:
+      - beszel_ntfy_url is match('https?://[^/]+/.+')
+    fail_msg: "ntfy alerts need a topic URL such as https://ntfy.sh/<topic> (beszel_ntfy_url, vault_beszel_ntfy_url)."
+  when: "'ntfy' in beszel_alert_channels"
+
+- name: Log in to the hub as user
+  ansible.builtin.uri:
+    url: "{{ beszel_api_url }}/api/collections/users/auth-with-password"
+    method: POST
+    body_format: json
+    body:
+      identity: "{{ beszel_user_email }}"
+      password: "{{ beszel_user_password }}"
+  register: beszel_notify_user
+  no_log: true
+
+# The hub creates the record with the user.
+- name: Read the user's notification settings
+  ansible.builtin.uri:
+    url: "{{ beszel_api_url }}/api/collections/user_settings/records"
+    headers:
+      Authorization: "{{ beszel_notify_user.json.token }}"
+  register: beszel_notify_settings
+  failed_when: beszel_notify_settings.json['items'] | default([]) | length != 1
+  no_log: true
+
+# The webhook URL holds the ntfy topic and token.
+- name: Write where alerts go
+  ansible.builtin.uri:
+    url: "{{ beszel_api_url }}/api/collections/user_settings/records/{{ beszel_notify_record.id }}"
+    method: PATCH
+    body_format: json
+    body:
+      settings: "{{ beszel_notify_record.settings | default({}, true) | combine(beszel_alert_targets) }}"
+    headers:
+      Authorization: "{{ beszel_notify_user.json.token }}"
+  when: >-
+    (beszel_notify_record.settings | default({}, true)).emails | default([]) != beszel_alert_targets.emails
+    or (beszel_notify_record.settings | default({}, true)).webhooks | default([]) != beszel_alert_targets.webhooks
+  changed_when: true
+  no_log: true
+  vars:
+    beszel_notify_record: "{{ beszel_notify_settings.json['items'] | first }}"

@@ -1,0 +1,66 @@
+# Managed by Ansible - Immich {{ immich_version }}, from the docker-compose.yml
+# of that release. Paths and the bind address come from the role.
+name: immich
+
+services:
+  immich-server:
+    container_name: immich_server
+    image: ghcr.io/immich-app/immich-server:{{ immich_version }}
+    volumes:
+      - {{ immich_upload_location }}:/data
+      - /etc/localtime:/etc/localtime:ro
+    env_file:
+      - .env
+    ports:
+      - "{{ immich_bind }}:{{ immich_port }}:2283"
+{% if immich_bind not in ['127.0.0.1', 'localhost'] %}
+      - "127.0.0.1:{{ immich_port }}:2283"
+{% endif %}
+    depends_on:
+      - redis
+      - database
+    restart: always
+    healthcheck:
+      disable: false
+{% if immich_machine_learning_enabled | bool %}
+
+  immich-machine-learning:
+    container_name: immich_machine_learning
+    image: ghcr.io/immich-app/immich-machine-learning:{{ immich_version }}
+    volumes:
+      - model-cache:/cache
+    env_file:
+      - .env
+    environment:
+      MACHINE_LEARNING_MODEL_REVISION: v2
+    restart: always
+    healthcheck:
+      disable: false
+{% endif %}
+
+  redis:
+    container_name: immich_redis
+    image: {{ immich_redis_image }}
+    healthcheck:
+      test: redis-cli ping | grep -q PONG || exit 1
+    restart: always
+
+  database:
+    container_name: immich_postgres
+    image: {{ immich_postgres_image }}
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_DB: ${DB_DATABASE_NAME}
+      POSTGRES_INITDB_ARGS: '--data-checksums'
+    volumes:
+      - {{ immich_db_data_location }}:/var/lib/postgresql/data
+    shm_size: 128mb
+    restart: always
+    healthcheck:
+      disable: false
+{% if immich_machine_learning_enabled | bool %}
+
+volumes:
+  model-cache:
+{% endif %}

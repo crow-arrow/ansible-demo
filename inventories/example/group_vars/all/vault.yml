@@ -1,0 +1,5 @@
+---
+# Placeholders. In your copy, replace them and encrypt:
+#   ansible-vault encrypt inventories/prod/group_vars/all/vault.yml
+# Healthchecks ping URL with the project's ping key.
+vault_notify_healthchecks_url: "https://hc-ping.com/replace-me"

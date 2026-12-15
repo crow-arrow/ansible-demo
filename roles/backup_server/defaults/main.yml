@@ -58,3 +58,7 @@ backup_server_forget_weekly: 4
 backup_server_forget_monthly: 12
 # Share of pack files whose content the monthly check reads.
 backup_server_check_subset: "5%"
+
+# notify-job from the notify role, e.g. /usr/local/bin/notify-job. Empty: none.
+# Reports as backup-server-prune and backup-server-check.
+backup_server_notify_command: ""

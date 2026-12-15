@@ -1,10 +1,15 @@
 ---
 # Lab scenarios, run by 'make lab-test' after the second deploy:
-#   nightly-b writes to the backup server
-#   weekly-c: mount -> backup -> umount
-#   disk C pulled: weekly-c fails and writes nothing onto /
+#   Immich: an admin uploads photos, Immich dumps its database
+#   nightly-b writes to the backup server and reports to Healthchecks
+#   weekly-c: mount -> backup -> umount, reported
+#   disk C pulled: weekly-c fails, writes nothing onto /, and the failure
+#     reaches Healthchecks only (it alone tells a person)
+#   Immich stopped: its check fails on every run, Healthchecks only
 #   deleting a snapshot from the client is refused (append-only)
+#   a disk alert on the hub: a push and an email, then the recovery
 # plus server-side maintenance and Beszel on both hosts.
+# Notifications land in the lab sink (lab/files/notify-sink.py).
 #
 #   ansible-playbook -i lab/inventory.yml lab/verify.yml
 #
@@ -71,8 +76,19 @@
     lab_cold_repo: "{{ backrest_repos | selectattr('id', 'equalto', 'cold-c') | map(attribute='uri') | first }}"
     lab_cold_image: /var/lib/lab/disk-c.img
     lab_orchestrator: /usr/local/sbin/backrest-orchestrator.sh
+    lab_immich_url: "http://{{ ansible_host }}:2283/api"
+    lab_immich_dumps: "{{ immich_upload_location }}/backups"
+    # Small real JPEGs from lab/files/immich, so Immich can make thumbnails.
+    # The random files on disk A are backup test data, not images.
+    lab_immich_photos: [lab-2023.jpg, lab-2024.jpg, lab-2025.jpg]
+    lab_check_job: immich
 
   tasks:
+    # Only messages of this run count. Truncated, not replaced: the file
+    # belongs to the sink's dynamic user.
+    - name: Clear the notification sink log
+      ansible.builtin.command: truncate -c -s 0 {{ lab_sink_log }}
+      changed_when: true
     # The result is the full 'docker inspect', including the container
     # environment with passwords: never print it.
     - name: Read the Beszel hub container
@@ -122,6 +138,222 @@
         fail_msg: "Disk C must be unmounted and {{ lab_cold_mount }} immutable (chattr +i) after a deploy."
         success_msg: "OK: disk C is offline, {{ lab_cold_mount }} is immutable"
 
+    # --- scenario: Immich, photos and the nightly database dump ---------------
+
+    # Reached on the VM address, the lab's stand-in for the Netbird IP.
+    - name: Check Immich answers on its bind address
+      ansible.builtin.uri:
+        url: "{{ lab_immich_url }}/server/ping"
+      register: lab_immich_ping
+      failed_when: lab_immich_ping.json.res | default('') != 'pong'
+
+    # 201 on a new server, 400 when the admin exists from an earlier run.
+    - name: Create the Immich admin
+      ansible.builtin.uri:
+        url: "{{ lab_immich_url }}/auth/admin-sign-up"
+        method: POST
+        body_format: json
+        body:
+          email: admin@example.com
+          name: Lab Admin
+          password: "{{ lab_test_password }}"
+        status_code: [201, 400]
+      register: lab_immich_signup
+      changed_when: lab_immich_signup.status == 201
+      no_log: true
+
+    - name: Log in to Immich
+      ansible.builtin.uri:
+        url: "{{ lab_immich_url }}/auth/login"
+        method: POST
+        body_format: json
+        body:
+          email: admin@example.com
+          password: "{{ lab_test_password }}"
+        status_code: [201]
+      register: lab_immich_login
+      no_log: true
+
+    # Outside disk A: the checksums of disk A's sample files must not change.
+    # A new directory each run (0700, root), removed again below.
+    - name: Create a directory for the lab photos
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: lab-immich-upload.
+      register: lab_immich_upload_dir
+
+    - name: Upload the lab photos
+      block:
+        - name: Copy the lab photos to the VM
+          ansible.builtin.copy:
+            src: files/immich/
+            dest: "{{ lab_immich_upload_dir.path }}/"
+            owner: root
+            group: root
+            mode: "0644"
+
+        # 201 for a new photo, 200 for a duplicate. curl on the VM, not 'uri':
+        # 'uri' reads a multipart file on the control machine. The token goes
+        # in on stdin, never on the command line. The body ({"id", "status"})
+        # is printed first, the HTTP code on the last line.
+        - name: Upload photos to Immich
+          ansible.builtin.command:
+            argv:
+              - curl
+              - --config
+              - "-"
+              - --silent
+              - --show-error
+              - --write-out
+              - "\n%{http_code}"
+              - --form
+              - "assetData=@{{ lab_immich_upload_dir.path }}/{{ item }};type=image/jpeg"
+              - --form-string
+              - "fileCreatedAt={{ item | regex_search('[0-9]{4}') }}-06-01T12:00:00.000Z"
+              - --form-string
+              - "fileModifiedAt={{ item | regex_search('[0-9]{4}') }}-06-01T12:00:00.000Z"
+              - "{{ lab_immich_url }}/assets"
+            stdin: 'header = "Authorization: Bearer {{ lab_immich_login.json.accessToken }}"'
+          loop: "{{ lab_immich_photos }}"
+          register: lab_immich_upload
+          changed_when: (lab_immich_upload.stdout_lines | last) == '201'
+          failed_when: (lab_immich_upload.stdout_lines | last) not in ['200', '201']
+          no_log: true
+      always:
+        - name: Remove the lab photos directory
+          ansible.builtin.file:
+            path: "{{ lab_immich_upload_dir.path }}"
+            state: absent
+
+    # Accepted is not processed: 404 until Immich has made the thumbnail.
+    - name: Wait for Immich to make the thumbnails
+      ansible.builtin.uri:
+        url: "{{ lab_immich_url }}/assets/{{ (item.stdout_lines | first | from_json).id }}/thumbnail"
+        headers:
+          Authorization: "Bearer {{ lab_immich_login.json.accessToken }}"
+        return_content: false
+      loop: "{{ lab_immich_upload.results }}"
+      register: lab_immich_thumb
+      until: lab_immich_thumb.status == 200
+      retries: 30
+      delay: 2
+      no_log: true
+
+    - name: Report the processed photos
+      ansible.builtin.debug:
+        msg: "OK: Immich made thumbnails for {{ lab_immich_thumb.results | length }} uploaded photos"
+
+    # The nightly 02:00 job, started now.
+    - name: Start Immich's database dump
+      ansible.builtin.uri:
+        url: "{{ lab_immich_url }}/jobs"
+        method: POST
+        body_format: json
+        body:
+          name: backup-database
+        headers:
+          Authorization: "Bearer {{ lab_immich_login.json.accessToken }}"
+        status_code: [204]
+      changed_when: true
+      no_log: true
+
+    - name: Wait for the database dump
+      ansible.builtin.find:
+        paths: "{{ lab_immich_dumps }}"
+        patterns: "immich-db-backup-*.sql.gz"
+      register: lab_immich_dump
+      until: lab_immich_dump.matched > 0
+      retries: 30
+      delay: 2
+
+    # --- scenario: Immich goes down, Healthchecks alone hears it -------------
+
+    # notify-check runs every 5 minutes; here it is run by hand. It exits
+    # non-zero while a service is down, so a failed start is expected there.
+    - name: Run the checks while Immich is up
+      ansible.builtin.systemd:
+        name: notify-check.service
+        state: started
+      changed_when: true
+
+    # The timer can also run during the scenario: only lines written after this
+    # point count.
+    - name: Count the sink lines before the outage
+      ansible.builtin.command: cat {{ lab_sink_log }}
+      register: lab_sink_before
+      changed_when: false
+
+    - name: Stop Immich and run the checks twice
+      block:
+        - name: Stop the Immich server
+          community.docker.docker_compose_v2:
+            project_src: /opt/immich
+            services: [immich-server]
+            state: stopped
+
+        - name: Run the checks while Immich is down
+          ansible.builtin.systemd:
+            name: notify-check.service
+            state: started
+          loop: [1, 2]
+          failed_when: false
+          changed_when: true
+
+        - name: Read the notification sink after the outage
+          ansible.builtin.command: cat {{ lab_sink_log }}
+          register: lab_sink
+          changed_when: false
+
+        # Healthchecks hears every failed check and tells a person once; the
+        # host itself sends no push and no email, so nothing arrives twice.
+        - name: Check only Healthchecks heard of the outage
+          vars:
+            lab_outage: "{{ lab_sink.stdout_lines[lab_sink_before.stdout_lines | length :] }}"
+            lab_email_record: '"kind": "smtp"'
+          ansible.builtin.assert:
+            that:
+              - lab_outage | select('search', '/hc/' ~ lab_check_job ~ '/fail') | list | length >= 2
+              - lab_outage | select('search', lab_email_record) | list | length == 0
+              - lab_outage | select('search', '/ntfy/') | list | length == 0
+            fail_msg: >-
+              Expected at least two Healthchecks /fail pings for {{ lab_check_job }} and no ntfy
+              message or email from the host. See {{ lab_sink_log }}.
+            success_msg: "OK: Immich down reached Healthchecks on every check, and nothing else"
+      always:
+        - name: Start the Immich server again
+          community.docker.docker_compose_v2:
+            project_src: /opt/immich
+            state: present
+
+    - name: Wait for Immich after the outage
+      ansible.builtin.uri:
+        url: "{{ lab_immich_url }}/server/ping"
+      register: lab_immich_back
+      until: lab_immich_back.json.res | default('') == 'pong'
+      retries: 30
+      delay: 5
+
+    - name: Run the checks once Immich is back
+      ansible.builtin.systemd:
+        name: notify-check.service
+        state: started
+      changed_when: true
+
+    - name: Read the notification sink after the recovery
+      ansible.builtin.command: cat {{ lab_sink_log }}
+      register: lab_sink
+      changed_when: false
+
+    - name: Check the recovery reached Healthchecks
+      ansible.builtin.assert:
+        that:
+          - lab_sink.stdout_lines | select('search', '/hc/' ~ lab_check_job ~ '[/?]') | last is search('/hc/' ~ lab_check_job ~ '[?]')
+          - lab_sink.stdout is search('/hc/beszel[?]')
+        fail_msg: >-
+          After Immich came back, the last Healthchecks ping for {{ lab_check_job }} should be a
+          success, and the Beszel hub check should have reached Healthchecks.
+        success_msg: "OK: Immich is back, Healthchecks knows; the Beszel hub is checked too"
+
     # --- scenario: nightly-b writes to the backup server ----------------------
 
     # The same call Backrest's own schedule makes every night. Blocks until done.
@@ -147,6 +379,17 @@
         fail_msg: "nightly-b failed (HTTP {{ lab_nightly.status | default('no answer') }}). See the Backrest UI or 'journalctl -u backrest'."
         success_msg: "OK: nightly-b finished"
 
+    # Backrest's plan hooks: notify-job as the user "backup".
+    - name: Wait for the nightly-b start and success pings
+      ansible.builtin.command: cat {{ lab_sink_log }}
+      register: lab_sink
+      until:
+        - lab_sink.stdout is search('/hc/nightly-b/start')
+        - lab_sink.stdout is search('/hc/nightly-b[?]')
+      retries: 15
+      delay: 2
+      changed_when: false
+
     # --- scenario: weekly-c mount -> backup -> umount -------------------------
 
     - name: Run weekly-c through the orchestrator
@@ -164,6 +407,12 @@
           - lab_cold_mount not in (lab_mounts_after.content | b64decode).splitlines() | map('split') | map(attribute=1)
         fail_msg: "The orchestrator left {{ lab_cold_mount }} mounted."
         success_msg: "OK: disk C is offline again after weekly-c"
+
+    - name: Check weekly-c reported its success
+      ansible.builtin.command: cat {{ lab_sink_log }}
+      register: lab_sink
+      failed_when: lab_sink.stdout is not search('/hc/weekly-c[?]')
+      changed_when: false
 
     - name: Count snapshots on disk C
       block:
@@ -280,6 +529,22 @@
               With disk C pulled weekly-c must fail at the mount and leave {{ lab_cold_mount }} empty.
               Exit code {{ lab_pulled_run.rc }}, {{ lab_pulled_files.matched }} file(s) found.
             success_msg: "OK: weekly-c stopped at the mount with disk C pulled, nothing written onto /"
+
+        - name: Read the notification sink after the failed run
+          ansible.builtin.command: cat {{ lab_sink_log }}
+          register: lab_sink
+          changed_when: false
+
+        # Healthchecks alone tells a person: the host sends no push or email.
+        - name: Check the failure reached Healthchecks only
+          ansible.builtin.assert:
+            that:
+              - lab_sink.stdout is search('/hc/weekly-c/fail')
+              - lab_sink.stdout is not search('weekly-c FAILED')
+            fail_msg: >-
+              Expected a Healthchecks /fail ping for weekly-c and no ntfy message or email
+              from the host. See {{ lab_sink_log }}.
+            success_msg: "OK: the failed weekly-c was reported to Healthchecks, and nothing else"
       always:
         - name: Plug disk C back in
           ansible.builtin.systemd:
@@ -354,6 +619,15 @@
       loop: [prune, check]
       changed_when: true
 
+    - name: Check the maintenance runs were reported
+      ansible.builtin.command: cat {{ lab_sink_log }}
+      delegate_to: "{{ lab_cloud_host }}"
+      register: lab_sink
+      failed_when: >-
+        lab_sink.stdout is not search('/hc/backup-server-prune[?]')
+        or lab_sink.stdout is not search('/hc/backup-server-check[?]')
+      changed_when: false
+
     # --- beszel: the hub sees both hosts ------------------------------------
 
     - name: Log in to the Beszel hub
@@ -393,6 +667,113 @@
         lab_systems_up: >-
           {{ lab_hub_systems.json['items'] | default([])
              | selectattr('status', 'equalto', 'up') | map(attribute='name') | list }}
+
+    # --- heartbeat: both hosts ping Healthchecks ----------------------------
+
+    # The timer fires every few minutes; one run now proves the path.
+    - name: Run the checks once on both hosts
+      ansible.builtin.systemd:
+        name: notify-check.service
+        state: started
+      delegate_to: "{{ item }}"
+      loop: ["{{ lab_cloud_host }}", "{{ inventory_hostname }}"]
+      changed_when: true
+
+    # No state given: the module only reads the unit.
+    - name: Read the check timers
+      ansible.builtin.systemd:
+        name: notify-check.timer
+      delegate_to: "{{ item }}"
+      loop: ["{{ lab_cloud_host }}", "{{ inventory_hostname }}"]
+      register: lab_heartbeat_timers
+
+    - name: Read the notification sink after the heartbeats
+      ansible.builtin.command: cat {{ lab_sink_log }}
+      delegate_to: "{{ lab_cloud_host }}"
+      register: lab_sink
+      changed_when: false
+
+    - name: Check both heartbeats reached Healthchecks
+      ansible.builtin.assert:
+        that:
+          - lab_heartbeat_timers.results | map(attribute='status') | map(attribute='ActiveState') | unique == ['active']
+          - lab_sink.stdout is search('/hc/heartbeat-' ~ lab_cloud_host ~ '[?]')
+          - lab_sink.stdout is search('/hc/heartbeat-' ~ inventory_hostname ~ '[?]')
+        fail_msg: "Expected an active notify-check timer and a heartbeat ping from {{ lab_cloud_host }} and {{ inventory_hostname }}."
+        success_msg: "OK: both hosts send a heartbeat"
+
+    # --- scenario: a hardware alert, the hub sends a push and an email ------
+
+    # The disk alert of this host is lowered to 1%, so the next agent update
+    # trips it; then it goes back and the hub reports the recovery. min 1:
+    # the hub alerts at once instead of averaging over minutes.
+    - name: Trip the disk alert and wait for the alerts
+      vars:
+        lab_backup_system_id: >-
+          {{ (lab_hub_systems.json['items'] | selectattr('name', 'equalto', inventory_hostname) | first).id }}
+      block:
+        - name: Lower the disk alert to 1%
+          ansible.builtin.uri:
+            url: "http://127.0.0.1:8090/api/beszel/user-alerts"
+            method: POST
+            body_format: json
+            body: { name: Disk, value: 1, min: 1, systems: ["{{ lab_backup_system_id }}"], overwrite: true }
+            headers:
+              Authorization: "{{ lab_hub_login.json.token }}"
+          delegate_to: "{{ lab_cloud_host }}"
+          no_log: true
+
+        # Title: "<host> disk usage above threshold". The email subject may be
+        # MIME-encoded ("=?UTF-8?q?backup_disk_usage..."): spaces are then
+        # underscores.
+        - name: Wait for the alert push and email
+          ansible.builtin.command: cat {{ lab_sink_log }}
+          delegate_to: "{{ lab_cloud_host }}"
+          register: lab_sink
+          until: >-
+            lab_sink.stdout is search('"kind": "http"[^\n]*"title": "' ~ inventory_hostname ~ ' disk[^"]* above threshold')
+            and lab_sink.stdout is search('"kind": "smtp"[^\n]*"subject": "[^"]*' ~ inventory_hostname ~ '[ _]disk[^"]*[ _]above[ _]threshold')
+          retries: 30
+          delay: 10
+          changed_when: false
+
+        - name: Report the alerts
+          ansible.builtin.debug:
+            msg: "OK: the hub sent a push and an email for the disk of {{ inventory_hostname }}"
+
+        - name: Raise the disk alert back above the usage
+          ansible.builtin.uri:
+            url: "http://127.0.0.1:8090/api/beszel/user-alerts"
+            method: POST
+            body_format: json
+            body: { name: Disk, value: 85, min: 1, systems: ["{{ lab_backup_system_id }}"], overwrite: true }
+            headers:
+              Authorization: "{{ lab_hub_login.json.token }}"
+          delegate_to: "{{ lab_cloud_host }}"
+          no_log: true
+
+        # The next run trips the alert again only once it has been resolved.
+        - name: Wait for the recovery push
+          ansible.builtin.command: cat {{ lab_sink_log }}
+          delegate_to: "{{ lab_cloud_host }}"
+          register: lab_sink
+          until: >-
+            lab_sink.stdout is search('"kind": "http"[^\n]*"title": "' ~ inventory_hostname ~ ' disk[^"]* below threshold')
+          retries: 30
+          delay: 10
+          changed_when: false
+      always:
+        # The role's value (roles/beszel/defaults: Disk 85% for 10 minutes).
+        - name: Put the disk alert back as the role sets it
+          ansible.builtin.uri:
+            url: "http://127.0.0.1:8090/api/beszel/user-alerts"
+            method: POST
+            body_format: json
+            body: { name: Disk, value: 85, min: 10, systems: ["{{ lab_backup_system_id }}"], overwrite: true }
+            headers:
+              Authorization: "{{ lab_hub_login.json.token }}"
+          delegate_to: "{{ lab_cloud_host }}"
+          no_log: true
 
     - name: Report the result
       ansible.builtin.debug:

@@ -1,7 +1,8 @@
 ---
 # Lab-only preparation, run by 'make lab-up' before family-cloud.yml:
 #   family-cloud  disk A (data, mounted at /mnt/data) with sample "photos"
-#                 and their checksums; disk C (cold) with the cold-c repository
+#                 and their checksums; disk C (cold) with the cold-c repository;
+#                 the notification sink (stands in for ntfy, Healthchecks, SMTP)
 #   backup        disk B
 # Every disk is a loop device with ext4 and a fixed lab UUID, so the roles
 # treat them like real disks: fstab by UUID.
@@ -157,6 +158,46 @@
     lab_checksum_file: "{{ lab_data }}/photos.sha256"
 
   tasks:
+    # Started before the deploy: the first backups already report to it.
+    - name: Install the notification sink
+      ansible.builtin.copy:
+        src: files/notify-sink.py
+        dest: /usr/local/sbin/lab-notify-sink
+        owner: root
+        group: root
+        mode: "0755"
+      notify: Restart the notification sink
+
+    - name: Install the notification sink unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/lab-notify-sink.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Lab notification sink: stands in for ntfy, Healthchecks and SMTP (lab only)
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          ExecStart=/usr/bin/python3 -I /usr/local/sbin/lab-notify-sink \
+            {{ lab_sink_log }} {{ lab_sink_address }} {{ lab_sink_http_port }} {{ lab_sink_smtp_port }}
+          DynamicUser=yes
+          StateDirectory={{ lab_sink_log | dirname | basename }}
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: Restart the notification sink
+
+    - name: Start the notification sink
+      ansible.builtin.systemd:
+        name: lab-notify-sink
+        enabled: true
+        state: started
+        daemon_reload: true
+
     - name: Create sample photos and save their checksums
       ansible.builtin.shell: |
         set -euo pipefail
@@ -210,21 +251,19 @@
             mode: "0700"
 
         - name: Initialize the repository
-          ansible.builtin.command: restic -r {{ lab_cold_repo }} init
+          ansible.builtin.command: restic -r {{ lab_cold_repo }} --no-cache init
           args:
             creates: "{{ lab_cold_repo }}/config"
           environment:
             RESTIC_PASSWORD: "{{ lab_test_password }}"
-            RESTIC_CACHE_DIR: /tmp/lab-restic-cache
           become: true
           become_user: "{{ lab_backrest_user }}"
           no_log: true
 
         - name: Read the repository id
-          ansible.builtin.command: restic -r {{ lab_cold_repo }} cat config --json
+          ansible.builtin.command: restic -r {{ lab_cold_repo }} --no-cache cat config --json
           environment:
             RESTIC_PASSWORD: "{{ lab_test_password }}"
-            RESTIC_CACHE_DIR: /tmp/lab-restic-cache
           become: true
           become_user: "{{ lab_backrest_user }}"
           register: lab_cold_config
@@ -253,3 +292,10 @@
         mode: "0644"
       delegate_to: localhost
       become: false
+
+  handlers:
+    - name: Restart the notification sink
+      ansible.builtin.systemd:
+        name: lab-notify-sink
+        state: restarted
+        daemon_reload: true

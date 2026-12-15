@@ -6,3 +6,4 @@ vault_admin_password: "replace-me-at-least-12-chars"
 vault_backup_server_family_cloud_bcrypt: "replace-me"
 # Same value as in family_cloud/vault.yml: the server needs it for forget/prune/check.
 vault_restic_remote_password: "replace-me"
+vault_netbird_setup_key: "replace-me"

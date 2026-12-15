@@ -1,0 +1,61 @@
+#!/bin/bash
+# Managed by Ansible - the host's regular checks, run by notify-check.timer
+# as {{ notify_check_user }} every {{ notify_check_interval }}:
+#   - the heartbeat: a ping to Healthchecks that says this host is up
+#   - each service check: the service answers on its address
+# Each check is a Healthchecks check of its own and reports every run: success,
+# or fail with the reason. Healthchecks tells a person once per outage, so the
+# script keeps no state. Exits non-zero when a check failed.
+set -uo pipefail
+
+NOTIFY={{ notify_command | quote }}
+TIMEOUT={{ notify_timeout_sec | int }}
+rc=0
+
+# probe <url> <expected text> <netbird yes|no>: prints nothing and returns 0
+# when the service is usable, otherwise prints the reason and returns 1.
+probe() {
+  local url=$1 expect=$2 netbird=$3 status body
+  if [[ "$netbird" == "yes" ]]; then
+    if ! command -v netbird >/dev/null; then
+      echo "the Netbird client is not installed"
+      return 1
+    fi
+    status=$(netbird status --json 2>/dev/null \
+      | python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("daemonStatus", ""))' 2>/dev/null)
+    if [[ "$status" != "Connected" ]]; then
+      echo "the Netbird client is not connected (status: ${status:-unknown})"
+      return 1
+    fi
+  fi
+  if ! body=$(curl -fsS --max-time "$TIMEOUT" "$url" 2>&1); then
+    echo "no answer on ${url}: ${body}"
+    return 1
+  fi
+  if [[ -n "$expect" && "$body" != *"$expect"* ]]; then
+    echo "the answer on ${url} does not contain ${expect}: ${body:0:200}"
+    return 1
+  fi
+}
+
+# service_check <name> <url> <expected text> <netbird yes|no>
+service_check() {
+  local name=$1 reason
+  if reason=$(probe "$2" "$3" "$4"); then
+    "$NOTIFY" "$name" success
+  else
+    echo "WARNING: notify-check: ${name}: ${reason}" >&2
+    "$NOTIFY" "$name" fail "$reason"
+    return 1
+  fi
+}
+
+{% if notify_heartbeat_enabled | bool %}
+# First, so a hanging service check cannot delay it.
+"$NOTIFY" {{ notify_heartbeat_job | quote }} success || rc=1
+{% endif %}
+{% for check in notify_service_checks %}
+service_check {{ check.name | quote }} {{ check.url | quote }} {{ check.expect | default('') | quote }} {{ 'yes' if check.netbird | default(false) | bool else 'no' }} || rc=1
+{% endfor %}
+
+exit "$rc"

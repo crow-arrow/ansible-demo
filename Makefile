@@ -3,7 +3,7 @@
 #   make lab-up        create both VMs and prepare their disks and test data
 #   make lab-run       deploy family-cloud.yml
 #   make lab-test      deploy again (must change nothing), then run the scenarios
-#   make lab-verify    run only the scenarios (lab/verify.yml)
+#   make lab-verify    run only the scenarios (lab/verify.yml) and the restore drill
 #   make lab-destroy   delete both VMs and everything the lab saved locally
 #
 # Windows (WSL): make lab-up MULTIPASS=multipass.exe
@@ -28,7 +28,7 @@ export LAB_IP LAB_BACKUP_IP
 # 'multipass exec' can hang on the host after the command in the VM has ended.
 lab-up:
 	@test -f "$(SSH_PUBKEY)" || { echo "ERROR: $(SSH_PUBKEY) not found. Run: ssh-keygen -t ed25519"; exit 1; }
-	@$(MULTIPASS) info family-cloud >/dev/null 2>&1 || $(MULTIPASS) launch 24.04 --name family-cloud --cpus 2 --memory 2G --disk 15G
+	@$(MULTIPASS) info family-cloud >/dev/null 2>&1 || $(MULTIPASS) launch 24.04 --name family-cloud --cpus 2 --memory 4G --disk 25G
 	@$(MULTIPASS) info backup >/dev/null 2>&1 || $(MULTIPASS) launch 24.04 --name backup --cpus 1 --memory 1G --disk 10G
 	@key="$$(cat "$(SSH_PUBKEY)")"; \
 	for vm in family-cloud backup; do \
@@ -66,6 +66,7 @@ lab-test:
 
 lab-verify:
 	$(PLAYBOOK) lab/verify.yml
+	$(PLAYBOOK) restore-drill.yml
 
 lab-destroy:
 	-@for ip in $(LAB_IP) $(LAB_BACKUP_IP); do ssh-keygen -R "$$ip" >/dev/null 2>&1; done

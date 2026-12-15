@@ -6,40 +6,56 @@
 #   ansible-playbook family-cloud.yml --ask-vault-pass
 #   ansible-playbook family-cloud.yml --limit backup_server --tags backup_server
 #
-# Tags: base, docker, ufw, amneziawg, backrest, backup_server, beszel
-# Coming next (see plan): netbird, immich, restore drill, email alerts.
+# Tags: base, ufw, netbird, docker, amneziawg, immich, backrest, backup_server,
+#       beszel, notify
+# Restore drill: restore-drill.yml.
 
-# First: the Beszel hub must be up before the backup server's agent registers.
-- name: Family cloud
-  hosts: family_cloud
+# First the base, the firewall and the overlay on both hosts: services bind to
+# the Netbird address, and each host needs the other's (fact netbird_ip,
+# cached, so a run with --limit sees it too).
+- name: Base and overlay
+  hosts: family_cloud:backup_server
   become: true
 
   roles:
     - role: base
       tags: [base]
-    - role: docker
-      tags: [docker]
     - role: ufw
       tags: [ufw]
+    - role: netbird
+      tags: [netbird]
+      when: netbird_enabled | default(true) | bool
+
+# The Beszel hub must be up before the backup server's agent registers.
+- name: Family cloud
+  hosts: family_cloud
+  become: true
+
+  roles:
+    - role: docker
+      tags: [docker]
     - role: amneziawg
       tags: [amneziawg]
       when: amneziawg_enabled | default(false) | bool
+    - role: immich
+      tags: [immich]
     - role: backrest
       tags: [backrest]
     - role: beszel
       tags: [beszel]
+    # Last: it writes a config for the users the roles above create.
+    - role: notify
+      tags: [notify]
 
 - name: Backup server
   hosts: backup_server
   become: true
 
   roles:
-    - role: base
-      tags: [base]
     # No Docker here: the Beszel agent is a systemd service.
-    - role: ufw
-      tags: [ufw]
     - role: backup_server
       tags: [backup_server]
     - role: beszel
       tags: [beszel]
+    - role: notify
+      tags: [notify]

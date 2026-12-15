@@ -1,0 +1,23 @@
+---
+# Netbird: the zero-trust overlay every service is reached through.
+# Docs: https://docs.netbird.io/how-to/register-machines-using-setup-keys
+#
+# The role installs the client from the official apt repository, joins the
+# network with a setup key and exposes the peer's overlay address as the
+# fact netbird_ip (cached, so a run with --limit still sees the other host's).
+# Services bind to that address: Immich, the Beszel hub, rest-server.
+# Who may reach what is a Netbird access policy, see README.md.
+
+# Setup key from the Netbird dashboard (reusable or one-off). Vault only.
+netbird_setup_key: "{{ vault_netbird_setup_key | default('') }}"
+# Empty: Netbird Cloud. Self-hosted: https://netbird.example.com
+netbird_management_url: ""
+# Peer name in the dashboard.
+netbird_hostname: "{{ inventory_hostname }}"
+
+# WireGuard port for direct peer-to-peer connections. Opened in ufw.
+netbird_wireguard_port: 51820
+netbird_ufw: true
+
+netbird_ready_retries: 30
+netbird_ready_delay: 2

@@ -21,6 +21,10 @@ ExecStart={{ backrest_bin }}
 # but not write, change owners or do anything else root can.
 AmbientCapabilities=CAP_DAC_READ_SEARCH
 CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+# restic writes temporary pack files during a backup: into a private /tmp,
+# not the one every user shares. Mounts made later on the host (disk C by the
+# orchestrator) still reach the service: systemd propagates them inward.
+PrivateTmp=true
 Restart=on-failure
 RestartSec=5
 

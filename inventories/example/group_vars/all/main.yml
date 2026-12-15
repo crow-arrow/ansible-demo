@@ -1,0 +1,7 @@
+---
+# Settings both hosts share.
+
+# --- Healthchecks ----------------------------------------------------------
+# Both hosts report their jobs and checks to one Healthchecks project. Its
+# ping URL is vault_notify_healthchecks_url in vault.yml next to this file.
+# Where Healthchecks sends alerts (ntfy, email) is set in its integrations.

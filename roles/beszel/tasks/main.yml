@@ -113,6 +113,26 @@
     - not ansible_check_mode
   tags: [beszel, hub, check]
 
+- name: Configure email delivery of the hub
+  ansible.builtin.include_tasks:
+    file: smtp.yml
+    apply:
+      tags: [beszel, hub, alerts]
+  when:
+    - beszel_hub_enabled | bool
+    - not ansible_check_mode
+  tags: [beszel, hub, alerts]
+
+- name: Configure where the hub sends alerts
+  ansible.builtin.include_tasks:
+    file: notifications.yml
+    apply:
+      tags: [beszel, hub, alerts]
+  when:
+    - beszel_hub_enabled | bool
+    - not ansible_check_mode
+  tags: [beszel, hub, alerts]
+
 # --- agent (binary + systemd) ------------------------------------------------
 
 - name: Require a published agent checksum for this architecture
@@ -265,3 +285,14 @@
 - name: Apply agent restarts
   ansible.builtin.meta: flush_handlers
   tags: [beszel, agent]
+
+- name: Set the alerts of this host's system
+  ansible.builtin.include_tasks:
+    file: alerts.yml
+    apply:
+      tags: [beszel, agent, alerts]
+  when:
+    - beszel_agent_enabled | bool
+    - beszel_alerts | length > 0
+    - not ansible_check_mode
+  tags: [beszel, agent, alerts]

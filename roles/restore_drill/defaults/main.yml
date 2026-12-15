@@ -1,0 +1,32 @@
+---
+# Restore drill: proves that the backups can be restored. Run by
+# restore-drill.yml, for every repository in backrest_repos. What runs on the
+# host: templates/restore-drill.sh.j2.
+
+# Share of the repository data that 'restic check' reads.
+restore_drill_sample_percent: 5
+# Files of the latest snapshot to restore and compare. 0: every file.
+restore_drill_sample_files: 20
+# Repositories to drill, by id.
+restore_drill_repos: "{{ backrest_repos | map(attribute='id') | list }}"
+# The path the backup plans save: where the originals are.
+restore_drill_data_path: "{{ (backrest_plans | first).paths | first }}"
+# Immich's nightly database dumps. Empty: no database step.
+restore_drill_immich_dump_dir: "{{ immich_upload_location ~ '/backups' if immich_upload_location is defined else '' }}"
+# Lowest photo count the restored database must hold.
+restore_drill_min_assets: 0
+restore_drill_notify_command: "{{ backrest_notify_command | default('') }}"
+# The orchestrator's lock: disk C is never used by both at once.
+restore_drill_lock: "{{ backrest_orchestrator_lock | default('/run/backrest-orchestrator.lock') }}"
+
+# Time limit of the whole drill, in timeout(1) form (30m, 6h). A guard
+# against a hang, which would keep disk C online and the lock taken: set it
+# well above a normal run, which grows with the data (sample_percent).
+restore_drill_timeout: 6h
+
+restore_drill_script: /usr/local/sbin/restore-drill.sh
+restore_drill_secrets_dir: /run/restore-drill
+# Where the drill makes its work directory (restored files, the dump), a new
+# one each run with mktemp: a fixed name in a shared directory could be
+# created first by another user. On disk, not tmpfs: restores can be large.
+restore_drill_tmp_dir: /var/tmp

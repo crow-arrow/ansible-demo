@@ -1,0 +1,91 @@
+---
+- name: Require a database password of letters and digits
+  ansible.builtin.assert:
+    that:
+      - immich_db_password is match('^[A-Za-z0-9]{16,}$')
+    fail_msg: "Set vault_immich_db_password: at least 16 letters and digits (Immich accepts no other characters)."
+  no_log: true
+  tags: [immich]
+
+- name: Require a specific bind address
+  ansible.builtin.assert:
+    that:
+      - immich_bind not in ['0.0.0.0', '::', '']
+    fail_msg: "immich_bind must be the Netbird IP or 127.0.0.1: ports published by Docker bypass ufw."
+  tags: [immich]
+
+- name: Check the data disk is mounted
+  ansible.builtin.command: mountpoint -q {{ immich_data_mount }}
+  register: immich_mount_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: immich_data_mount | length > 0
+  tags: [immich]
+
+- name: Refuse to store photos on the root filesystem
+  ansible.builtin.assert:
+    that:
+      - immich_mount_check.rc == 0
+    fail_msg: "{{ immich_data_mount }} is not a mount point. Attach the data disk and mount it, then re-run."
+  when: immich_data_mount | length > 0
+  tags: [immich]
+
+- name: Create the Immich directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ immich_project_dir }}"
+    - "{{ immich_upload_location }}"
+    - "{{ immich_db_data_location | dirname }}"
+  tags: [immich]
+
+# Holds the database password: no_log also hides the --diff output.
+- name: Write the Immich environment
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ immich_project_dir }}/.env"
+    owner: root
+    group: root
+    mode: "0600"
+  register: immich_env
+  no_log: true
+  tags: [immich]
+
+- name: Write the Immich compose file
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ immich_project_dir }}/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  register: immich_compose
+  tags: [immich]
+
+# The result holds the container environment with the database password.
+# remove_orphans drops the machine learning container when it is turned off.
+- name: Start Immich
+  community.docker.docker_compose_v2:
+    project_src: "{{ immich_project_dir }}"
+    state: present
+    pull: missing
+    remove_orphans: true
+    recreate: "{{ 'auto' if (immich_env.changed or immich_compose.changed) else 'never' }}"
+  no_log: true
+  tags: [immich]
+
+# The first start runs the database migrations and takes a while.
+- name: Wait for the Immich API
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ immich_port }}/api/server/ping"
+    return_content: true
+  register: immich_ping
+  until: (immich_ping.json.res | default('')) == 'pong'
+  retries: "{{ immich_ready_retries }}"
+  delay: "{{ immich_ready_delay }}"
+  when: not ansible_check_mode
+  tags: [immich]

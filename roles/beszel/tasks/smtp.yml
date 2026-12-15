@@ -1,0 +1,61 @@
+---
+# Hub only. The marker file holds the last settings sent: the hub is patched
+# only when they change, so a second run reports nothing.
+
+- name: Require the SMTP server and sender
+  ansible.builtin.assert:
+    that:
+      - beszel_smtp_host | length > 0
+      - beszel_alert_email | length > 0
+      - beszel_smtp_sender_address | length > 0
+    fail_msg: "Email alerts need an SMTP host, a sender and a recipient (beszel_smtp_host, beszel_smtp_sender_address, beszel_alert_email)."
+  when: "'email' in beszel_alert_channels"
+
+- name: Write the SMTP settings marker
+  ansible.builtin.copy:
+    dest: "{{ beszel_smtp_state_file }}"
+    content: "{{ beszel_smtp_settings | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+  register: beszel_smtp_marker
+  no_log: true
+
+# The superuser has the hub login from the first boot (USER_EMAIL/PASSWORD).
+# Not a handler: the rescue below must undo the marker when this fails.
+- name: Apply the SMTP settings to the hub # noqa: no-handler
+  when: beszel_smtp_marker.changed
+  block:
+    - name: Log in to the hub as superuser
+      ansible.builtin.uri:
+        url: "{{ beszel_api_url }}/api/collections/_superusers/auth-with-password"
+        method: POST
+        body_format: json
+        body:
+          identity: "{{ beszel_user_email }}"
+          password: "{{ beszel_user_password }}"
+      register: beszel_superuser
+      no_log: true
+
+    - name: Send the SMTP settings
+      ansible.builtin.uri:
+        url: "{{ beszel_api_url }}/api/settings"
+        method: PATCH
+        body_format: json
+        body: "{{ beszel_smtp_settings }}"
+        headers:
+          Authorization: "{{ beszel_superuser.json.token }}"
+      changed_when: true
+      no_log: true
+  rescue:
+    # Without this the next run would see an unchanged marker and skip it.
+    - name: Forget the marker so the next run tries again
+      ansible.builtin.file:
+        path: "{{ beszel_smtp_state_file }}"
+        state: absent
+
+    - name: Report the failed SMTP update
+      ansible.builtin.fail:
+        msg: >-
+          Applying the SMTP settings to the Beszel hub failed. Check the hub login
+          and the SMTP values (the output is hidden: it holds the password).

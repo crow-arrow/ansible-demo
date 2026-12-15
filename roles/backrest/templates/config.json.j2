@@ -58,7 +58,11 @@
 {% for hook in repo.hooks | default([]) %}
         {
           "conditions": {{ hook.conditions | to_json }},
+{#   ON_ERROR_IGNORE is the protobuf default: Backrest leaves it out when it
+      saves the config, so writing it would show as drift on every run. #}
+{%     if hook.on_error | default('ON_ERROR_FATAL') != 'ON_ERROR_IGNORE' %}
           "onError": {{ hook.on_error | default('ON_ERROR_FATAL') | to_json }},
+{%     endif %}
           "actionCommand": {"command": {{ hook.command | to_json }}}
         }{% if not loop.last %},{% endif %}
 {% endfor %}
@@ -106,11 +110,29 @@
 {% endif %}
       },
       "backup_flags": {{ plan.backup_flags | default([]) | to_json }},
+{% set notify_hooks = [] %}
+{% if backrest_notify_command | length > 0 and not (backrest_orchestrator_enabled | bool and plan.id == backrest_orchestrator_plan) %}
+{% set notify = backrest_notify_command ~ ' ' ~ (plan.id | quote) %}
+{% set notify_hooks = [
+     {'conditions': ['CONDITION_SNAPSHOT_START'], 'on_error': 'ON_ERROR_IGNORE',
+      'command': notify ~ ' start'},
+     {'conditions': ['CONDITION_SNAPSHOT_SUCCESS', 'CONDITION_SNAPSHOT_SKIPPED'], 'on_error': 'ON_ERROR_IGNORE',
+      'command': notify ~ ' success'},
+     {'conditions': ['CONDITION_SNAPSHOT_ERROR'], 'on_error': 'ON_ERROR_IGNORE',
+      'command': notify ~ " fail 'The backup failed. See the Backrest UI.'"},
+     {'conditions': ['CONDITION_SNAPSHOT_WARNING'], 'on_error': 'ON_ERROR_IGNORE',
+      'command': notify ~ " fail 'The backup skipped files (completed with warnings). See the Backrest UI.'"}
+   ] %}
+{% endif %}
       "hooks": [
-{% for hook in plan.hooks | default([]) %}
+{% for hook in plan.hooks | default([]) + notify_hooks %}
         {
           "conditions": {{ hook.conditions | to_json }},
+{#   ON_ERROR_IGNORE is the protobuf default: Backrest leaves it out when it
+      saves the config, so writing it would show as drift on every run. #}
+{%     if hook.on_error | default('ON_ERROR_FATAL') != 'ON_ERROR_IGNORE' %}
           "onError": {{ hook.on_error | default('ON_ERROR_FATAL') | to_json }},
+{%     endif %}
           "actionCommand": {"command": {{ hook.command | to_json }}}
         }{% if not loop.last %},{% endif %}
 {% endfor %}

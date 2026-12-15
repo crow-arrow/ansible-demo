@@ -1,0 +1,79 @@
+---
+# Runs on every agent host, against the hub (beszel_hub_host). Only alerts
+# that are missing or differ from beszel_alerts are written.
+
+- name: Log in to the hub as user
+  delegate_to: "{{ beszel_hub_host | default(inventory_hostname, true) }}"
+  ansible.builtin.uri:
+    url: "{{ beszel_api_url }}/api/collections/users/auth-with-password"
+    method: POST
+    body_format: json
+    body:
+      identity: "{{ beszel_user_email }}"
+      password: "{{ beszel_user_password }}"
+  register: beszel_alerts_user
+  no_log: true
+
+# Only the superuser can list alerts.
+- name: Log in to the hub as superuser
+  delegate_to: "{{ beszel_hub_host | default(inventory_hostname, true) }}"
+  ansible.builtin.uri:
+    url: "{{ beszel_api_url }}/api/collections/_superusers/auth-with-password"
+    method: POST
+    body_format: json
+    body:
+      identity: "{{ beszel_user_email }}"
+      password: "{{ beszel_user_password }}"
+  register: beszel_alerts_superuser
+  no_log: true
+
+# A new agent needs a few seconds to connect and register.
+- name: Find this host's system on the hub
+  delegate_to: "{{ beszel_hub_host | default(inventory_hostname, true) }}"
+  ansible.builtin.uri:
+    url: "{{ beszel_api_url }}/api/collections/systems/records?filter={{ ('name=' ~ (beszel_system_name | to_json)) | urlencode }}"
+    headers:
+      Authorization: "{{ beszel_alerts_user.json.token }}"
+  register: beszel_alerts_system
+  until: beszel_alerts_system.json['items'] | default([]) | length > 0
+  retries: "{{ beszel_system_wait_retries }}"
+  delay: 2
+  no_log: true
+
+- name: Read this system's alerts
+  delegate_to: "{{ beszel_hub_host | default(inventory_hostname, true) }}"
+  ansible.builtin.uri:
+    url: "{{ beszel_api_url }}/api/collections/alerts/records?perPage=200&filter={{ beszel_alerts_filter | urlencode }}"
+    headers:
+      Authorization: "{{ beszel_alerts_superuser.json.token }}"
+  register: beszel_alerts_current
+  no_log: true
+  vars:
+    beszel_alerts_filter: >-
+      system={{ (beszel_alerts_system.json['items'] | first).id | to_json }}
+      && user={{ beszel_alerts_user.json.record.id | to_json }}
+
+- name: Write missing or changed alerts
+  delegate_to: "{{ beszel_hub_host | default(inventory_hostname, true) }}"
+  ansible.builtin.uri:
+    url: "{{ beszel_api_url }}/api/beszel/user-alerts"
+    method: POST
+    body_format: json
+    body:
+      name: "{{ item.name }}"
+      value: "{{ item.value }}"
+      min: "{{ item.min }}"
+      systems: ["{{ (beszel_alerts_system.json['items'] | first).id }}"]
+      overwrite: true
+    headers:
+      Authorization: "{{ beszel_alerts_user.json.token }}"
+  # An alert equal in name, value and min is already there; every other one
+  # is missing or differs.
+  loop: >-
+    {{ beszel_alerts | community.general.keep_keys(target=['name', 'value', 'min'])
+      | reject('in', beszel_alerts_current.json['items'] | default([])
+      | community.general.keep_keys(target=['name', 'value', 'min']))
+      | list }}
+  # The request carries the hub token: -v or a failure would print it.
+  no_log: true
+  changed_when: true

@@ -25,7 +25,7 @@
   ansible.builtin.set_fact:
     base_admin_pubkey_resolved: >-
       {{ base_admin_pubkey if base_admin_pubkey | length > 0
-         else lookup('ansible.builtin.file', base_admin_pubkey_file | expanduser, errors='ignore') | default('', true) }}
+        else lookup('ansible.builtin.file', base_admin_pubkey_file | expanduser, errors='ignore') | default('', true) }}
   tags: [base, user, ssh]
 
 - name: Require an admin key before SSH lockdown
@@ -42,9 +42,14 @@
   ansible.builtin.assert:
     that:
       - base_admin_password | length >= 12
+      - base_admin_password is not search('(?i)replace-me')
       - base_admin_password_salt is match('^[./A-Za-z0-9]{16}$')
+      - base_admin_password_salt is not search('(?i)changeme')
+    # The example inventory's placeholders pass the format checks: they are
+    # public, so they are refused by name.
     fail_msg: >-
-      Set vault_admin_password (12+ chars) and a 16-char base_admin_password_salt,
+      Set vault_admin_password (12+ chars, not the example's replace-me) and your
+      own 16-char base_admin_password_salt (openssl rand -base64 12 | tr + .),
       or set base_sudo_nopasswd: true on a lab VM.
   when: not (base_sudo_nopasswd | bool)
   no_log: true
