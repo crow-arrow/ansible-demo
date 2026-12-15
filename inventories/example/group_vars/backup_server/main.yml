@@ -4,24 +4,29 @@
 # --- base ---------------------------------------------------------------
 base_admin_user: admin
 base_admin_pubkey_file: "~/.ssh/id_ed25519.pub"
-base_admin_password_salt: "ChangeMeSalt0002"   # 16 chars of [./A-Za-z0-9]
+# Replace with your own: openssl rand -base64 12 | tr + .
+base_admin_password_salt: "ChangeMeSalt0002"   # refused by the base role as is
 base_timezone: UTC
 ansible_become_password: "{{ vault_admin_password }}"
 
 # --- ufw ----------------------------------------------------------------
-# rest-server is reachable from the family cloud host only.
+# rest-server is reachable over the overlay only (Netbird interface wt0).
+# Which peer may connect is the Netbird access policy (README.md).
 ufw_rules:
   - rule: allow
     port: 8000
     proto: tcp
-    from_ip: "{{ hostvars[groups['family_cloud'] | first].ansible_host }}"
-    comment: "rest-server: backups from family-cloud only"
+    interface: wt0
+    direction: in
+    comment: "rest-server: backups from family-cloud over Netbird"
+
+# --- netbird ------------------------------------------------------------
+netbird_management_url: ""
 
 # --- backup_server ------------------------------------------------------
 backup_server_disk: { src: "UUID=00000000-0000-0000-0000-000000000000", fstype: ext4, opts: "defaults,nofail" }
 backup_server_mount: /mnt/backup-b
-# Becomes the Netbird IP once that role lands.
-backup_server_listen: "192.0.2.20:8000"
+backup_server_listen: "{{ netbird_ip }}:8000"
 backup_server_users:
   - name: family-cloud
     password_bcrypt: "{{ vault_backup_server_family_cloud_bcrypt }}"
@@ -40,3 +45,10 @@ beszel_user_email: "{{ hostvars[beszel_hub_host].vault_beszel_user_email }}"
 beszel_user_password: "{{ hostvars[beszel_hub_host].vault_beszel_user_password }}"
 beszel_agent_extra_filesystems:
   - { src: /mnt/backup-b, name: disk-b }
+# SMART status of disk B: the hub alerts when it changes.
+beszel_agent_smart: true
+
+# --- notify -------------------------------------------------------------
+# restic: the user of the maintenance jobs (prune, check).
+notify_users: [restic]
+backup_server_notify_command: /usr/local/bin/notify-job

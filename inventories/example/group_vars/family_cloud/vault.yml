@@ -11,4 +11,11 @@ vault_backrest_password_bcrypt: "replace-me"
 vault_backrest_api_password: "replace-me"   # plaintext of the hash above
 vault_beszel_user_email: "admin@example.com"
 vault_beszel_user_password: "replace-me-at-least-12-chars"
+# ntfy topic URL for the hub's alerts: the topic name works like a password.
+vault_beszel_ntfy_url: "https://ntfy.sh/replace-me"
+# Only for email alerts from the hub.
+vault_beszel_smtp_password: "replace-me"
 vault_amneziawg_ui_password: "replace-me-at-least-12-chars"
+vault_netbird_setup_key: "replace-me"
+# Letters and digits only, at least 16.
+vault_immich_db_password: "replace-me"

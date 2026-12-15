@@ -1,0 +1,209 @@
+---
+# Runs after the roles that create the job users (backrest, backup_server).
+
+- name: Check the service checks
+  ansible.builtin.assert:
+    that:
+      - item.name is defined and item.name is match('^[a-z0-9-]+$')
+      - item.url is defined and item.url is match('^https?://')
+    fail_msg: >-
+      Each entry of notify_service_checks needs a name (a-z, 0-9 and -: it is
+      the Healthchecks check and a file name) and an http(s) url.
+  loop: "{{ notify_service_checks }}"
+  loop_control:
+    label: "{{ item.name | default('(no name)') }}"
+  tags: [notify]
+
+- name: Create the check group
+  ansible.builtin.group:
+    name: "{{ notify_check_user }}"
+    system: true
+  when: notify_check_enabled | bool
+  tags: [notify]
+
+- name: Create the check user
+  ansible.builtin.user:
+    name: "{{ notify_check_user }}"
+    group: "{{ notify_check_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: /nonexistent
+    create_home: false
+    password_lock: true
+  when: notify_check_enabled | bool
+  tags: [notify]
+
+- name: Read the users that run jobs
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ item }}"
+  loop: "{{ notify_config_users }}"
+  tags: [notify]
+
+- name: Install curl
+  ansible.builtin.apt:
+    name: curl
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  tags: [notify]
+
+# 0711: users reach their own file by name but cannot list the others.
+- name: Create the notify-job config directory
+  ansible.builtin.file:
+    path: "{{ notify_config_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0711"
+  tags: [notify]
+
+# Holds the Healthchecks ping key:
+# no_log also hides --diff.
+- name: Write the notify-job config of each user
+  ansible.builtin.template:
+    src: notify.conf.j2
+    dest: "{{ notify_config_dir }}/{{ item }}.conf"
+    owner: "{{ item }}"
+    group: root
+    mode: "0600"
+  loop: "{{ notify_config_users }}"
+  no_log: true
+  tags: [notify]
+
+# A user taken off the list (or the checks turned off) must not keep a
+# file with the ping key.
+- name: Find the notify-job config files
+  ansible.builtin.find:
+    paths: "{{ notify_config_dir }}"
+    patterns: "*.conf"
+  register: notify_config_files
+  tags: [notify]
+
+- name: Remove the config files of users no longer listed
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ notify_config_files.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+  when: (item.path | basename | splitext | first) not in notify_config_users
+  tags: [notify]
+
+- name: Install notify-job
+  ansible.builtin.template:
+    src: notify-job.sh.j2
+    dest: "{{ notify_command }}"
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [notify]
+
+# --- checks: heartbeat and service checks ----------------------------------
+
+- name: Install notify-check
+  ansible.builtin.template:
+    src: notify-check.sh.j2
+    dest: /usr/local/bin/notify-check
+    owner: root
+    group: root
+    mode: "0755"
+  when: notify_check_enabled | bool
+  tags: [notify]
+
+- name: Install the check service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/notify-check.service
+    content: |
+      # Managed by Ansible - heartbeat and service checks, see notify-check.
+      [Unit]
+      Description=Heartbeat and service checks, reported to Healthchecks
+      Wants=network-online.target
+      After=network-online.target
+
+      [Service]
+      Type=oneshot
+      User={{ notify_check_user }}
+      Group={{ notify_check_user }}
+      ExecStart=/usr/local/bin/notify-check
+      # It needs the network, the Netbird socket and its config file, nothing else.
+      NoNewPrivileges=true
+      CapabilityBoundingSet=
+      ProtectSystem=strict
+      ProtectHome=true
+      PrivateTmp=true
+      PrivateDevices=true
+      ProtectKernelTunables=true
+      ProtectKernelModules=true
+      ProtectControlGroups=true
+      RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+    owner: root
+    group: root
+    mode: "0644"
+  when: notify_check_enabled | bool
+  notify: Reload systemd for the checks
+  tags: [notify]
+
+- name: Install the check timer
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/notify-check.timer
+    content: |
+      # Managed by Ansible.
+      [Unit]
+      Description=Heartbeat and service checks every {{ notify_check_interval }}
+
+      [Timer]
+      OnActiveSec=30s
+      OnUnitActiveSec={{ notify_check_interval }}
+
+      [Install]
+      WantedBy=timers.target
+    owner: root
+    group: root
+    mode: "0644"
+  when: notify_check_enabled | bool
+  notify: Reload systemd for the checks
+  tags: [notify]
+
+- name: Flush handlers before the timer starts
+  ansible.builtin.meta: flush_handlers
+  tags: [notify]
+
+- name: Start the check timer
+  ansible.builtin.systemd:
+    name: notify-check.timer
+    state: started
+    enabled: true
+  when: notify_check_enabled | bool
+  tags: [notify]
+
+# Turned off: stop the pings, or Healthchecks keeps seeing a host that is
+# no longer watched as up.
+- name: Look for a check timer from an earlier run
+  ansible.builtin.stat:
+    path: /etc/systemd/system/notify-check.timer
+  register: notify_check_unit
+  when: not notify_check_enabled | bool
+  tags: [notify]
+
+- name: Stop the check timer when there is nothing to check
+  ansible.builtin.systemd:
+    name: notify-check.timer
+    state: stopped
+    enabled: false
+  when:
+    - not notify_check_enabled | bool
+    - notify_check_unit.stat.exists
+  tags: [notify]
+
+- name: Remove the check units when there is nothing to check
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/notify-check.service
+    - /etc/systemd/system/notify-check.timer
+    - /usr/local/bin/notify-check
+  when: not notify_check_enabled | bool
+  notify: Reload systemd for the checks
+  tags: [notify]

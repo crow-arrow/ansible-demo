@@ -1,0 +1,114 @@
+---
+- name: Require a setup key
+  ansible.builtin.assert:
+    that:
+      - netbird_setup_key | length > 0
+    fail_msg: "Set vault_netbird_setup_key (Netbird dashboard: Setup Keys) or turn the role off with netbird_enabled: false."
+  no_log: true
+  tags: [netbird]
+
+- name: Install repository prerequisites
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - python3-debian
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  tags: [netbird]
+
+- name: Add the official Netbird apt repository
+  ansible.builtin.deb822_repository:
+    name: netbird
+    types: [deb]
+    uris: https://pkgs.netbird.io/debian
+    suites: [stable]
+    components: [main]
+    signed_by: https://pkgs.netbird.io/debian/public.key
+    state: present
+  register: netbird_repo
+  tags: [netbird]
+
+- name: Install the Netbird client
+  ansible.builtin.apt:
+    name: netbird
+    state: present
+    update_cache: "{{ netbird_repo.changed }}"
+  tags: [netbird]
+
+- name: Install the Netbird service
+  ansible.builtin.command: netbird service install
+  args:
+    creates: /etc/systemd/system/netbird.service
+  tags: [netbird]
+
+- name: Enable and start the Netbird service
+  ansible.builtin.systemd:
+    name: netbird
+    enabled: true
+    state: started
+    daemon_reload: true
+  tags: [netbird]
+
+- name: Allow direct WireGuard connections between peers
+  community.general.ufw:
+    rule: allow
+    port: "{{ netbird_wireguard_port | string }}"
+    proto: udp
+    comment: "netbird: WireGuard peer-to-peer traffic"
+  when: netbird_ufw | bool
+  tags: [netbird, ufw]
+
+- name: Read the Netbird status
+  ansible.builtin.command: netbird status --json
+  register: netbird_status
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: [netbird]
+
+# The key reaches the client in a file (on tmpfs), not on the command line
+# where 'ps' and the shell history would show it. Removed right after.
+- name: Join the Netbird network
+  when: netbird_status.stdout is not search('"daemonStatus":\s*"Connected"')
+  tags: [netbird]
+  block:
+    - name: Write the setup key
+      ansible.builtin.copy:
+        dest: /run/netbird-setup-key
+        content: "{{ netbird_setup_key }}\n"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+    - name: Log in with the setup key
+      ansible.builtin.command:
+        argv: >-
+          {{ ['netbird', 'up',
+              '--setup-key-file', '/run/netbird-setup-key',
+              '--hostname', netbird_hostname,
+              '--wireguard-port', netbird_wireguard_port | string]
+             + (['--management-url', netbird_management_url] if netbird_management_url | length > 0 else []) }}
+      changed_when: true
+  always:
+    - name: Remove the setup key
+      ansible.builtin.file:
+        path: /run/netbird-setup-key
+        state: absent
+
+- name: Wait for the overlay address
+  ansible.builtin.command: netbird status --ipv4
+  register: netbird_ipv4
+  until: netbird_ipv4.stdout | trim is match('^[0-9]+(\.[0-9]+){3}$')
+  retries: "{{ netbird_ready_retries }}"
+  delay: "{{ netbird_ready_delay }}"
+  changed_when: false
+  check_mode: false
+  tags: [netbird]
+
+- name: Remember the overlay address
+  ansible.builtin.set_fact:
+    netbird_ip: "{{ netbird_ipv4.stdout | trim }}"
+    cacheable: true
+  tags: [netbird]

@@ -1,0 +1,45 @@
+---
+# Immich: family photos and videos in Docker Compose, reachable over Netbird
+# only. Docs: https://docs.immich.app/install/docker-compose
+#
+# Backups: Immich dumps its own database every night at 02:00 (container time,
+# immich_timezone) into <upload location>/backups and keeps the last 14 dumps.
+# The upload location is on the data disk that Backrest backs up, so the
+# nightly backup runs after 02:00 and carries photos and the fresh dump
+# together. The live postgres files are never backed up.
+
+# Pinned release. Images of postgres and valkey: from the docker-compose.yml of
+# that release, with their digests.
+immich_version: "v3.4.2"
+immich_postgres_image: "ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23"
+immich_redis_image: "docker.io/valkey/valkey:9@sha256:418652cfb58ef879d4978c33553735d7147016032d5aefaa14c828e611eb9dfd"
+
+immich_project_dir: /opt/immich
+
+# Photos, videos and the nightly database dumps (backups/), on the data disk.
+immich_upload_location: /mnt/data/immich
+# Disk that must be mounted before Immich starts, so uploads never land on
+# the root filesystem. Empty: no check.
+immich_data_mount: /mnt/data
+# Live postgres files on the local disk. Not backed up: the dumps are.
+# The postgres container owns this directory; the role creates only its parent.
+immich_db_data_location: /var/lib/immich/postgres
+
+immich_db_username: postgres
+immich_db_name: immich
+# Letters and digits only (Immich requirement).
+immich_db_password: "{{ vault_immich_db_password | default('') }}"
+
+# Container clock: the 02:00 of the nightly dump. Same zone as Backrest.
+immich_timezone: UTC
+
+# Web/API bind. In production the host's Netbird IP. Never 0.0.0.0: ports
+# published by Docker bypass ufw.
+immich_bind: "127.0.0.1"
+immich_port: 2283
+
+# Face and object recognition. Needs about 2 GB RAM more; off on small hosts.
+immich_machine_learning_enabled: true
+
+immich_ready_retries: 60
+immich_ready_delay: 5

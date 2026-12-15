@@ -1,0 +1,67 @@
+#!/bin/bash
+# Managed by Ansible.
+# Reports one event of a scheduled job or check to Healthchecks.
+#
+#   notify-job <job> start|success|fail [message]
+#
+# Every job is a Healthchecks check of its own, named after the job. The
+# message (the reason of a failure) is kept in the check's event log.
+# Healthchecks tells a person: once when a check fails or goes silent, once
+# when it is back. Where to (ntfy push, email) is set in its integrations.
+# The ping URL comes from {{ notify_config_dir }}/<user>.conf, readable only by
+# the user that runs the job. It reaches curl on stdin, never on the command
+# line, where 'ps' would show it.
+# Exit code 1 when Healthchecks could not be reached. Callers treat it as best
+# effort and do not fail the job because of it.
+set -uo pipefail
+
+usage() {
+  echo "usage: $0 <job> start|success|fail [message]" >&2
+  exit 2
+}
+
+[[ $# -ge 2 ]] || usage
+JOB=$1
+EVENT=$2
+MESSAGE=${3:-}
+case "$EVENT" in
+  start) suffix=/start ;;
+  success) suffix="" ;;
+  fail) suffix=/fail ;;
+  *) usage ;;
+esac
+[[ "$JOB" =~ ^[a-z0-9][a-z0-9-]*$ ]] \
+  || { echo "ERROR: notify-job: a job name has lowercase letters, digits and dashes only" >&2; exit 2; }
+
+CONFIG={{ notify_config_dir | quote }}/$(id -un).conf
+if [[ ! -r "$CONFIG" ]]; then
+  echo "WARNING: notify-job: $CONFIG is missing, nothing sent" >&2
+  exit 1
+fi
+HC_URL=""
+HC_CREATE=true
+TIMEOUT=10
+# shellcheck disable=SC1090
+source "$CONFIG"
+
+if [[ -z "$HC_URL" ]]; then
+  echo "WARNING: notify-job: no Healthchecks URL configured, ${JOB} ${EVENT} not sent" >&2
+  exit 1
+fi
+
+# cfg <value>: escapes a value for a double-quoted string in a curl config.
+cfg() {
+  local value=${1//\\/\\\\}
+  printf '%s' "${value//\"/\\\"}"
+}
+
+query=""
+[[ "$HC_CREATE" != "true" ]] || query="?create=1"
+if ! printf 'url = "%s"\n' "$(cfg "${HC_URL%/}/${JOB}${suffix}${query}")" \
+    | curl -fsS -o /dev/null --max-time "$TIMEOUT" --retry 2 --config - \
+        --data-raw "${MESSAGE:-$EVENT}"; then
+  echo "WARNING: notify-job: the Healthchecks ping for ${JOB} failed" >&2
+  exit 1
+fi
+
+echo "notify-job: ${JOB} ${EVENT}"

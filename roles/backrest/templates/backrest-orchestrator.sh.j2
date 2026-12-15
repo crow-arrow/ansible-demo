@@ -6,6 +6,7 @@
 #      (plan retention runs forget)
 #   3. prune the repository
 # The plan's own schedule stays disabled; system cron wakes this script.
+# The result goes to notify-job under the plan id, failures with the reason.
 set -euo pipefail
 
 PLAN={{ backrest_orchestrator_plan | quote }}
@@ -22,6 +23,7 @@ UMOUNT_DELAY={{ backrest_orchestrator_umount_delay_sec | int }}
 READY_TIMEOUT={{ backrest_orchestrator_ready_timeout_sec | int }}
 STEP_TIMEOUT={{ backrest_orchestrator_api_timeout_sec | int }}
 AUTH_DISABLED={{ backrest_auth_disabled | bool | lower }}
+NOTIFY={{ backrest_notify_command | quote }}
 
 MOUNTS=(
 {% for mount in backrest_orchestrator_mounts %}
@@ -38,8 +40,19 @@ COLD_MOUNTS=(
 )
 
 MOUNTED_BY_US=()
+FAILURE=""
 
-die() { echo "ERROR: backrest-orchestrator: $*" >&2; exit 1; }
+die() {
+  FAILURE=$*
+  echo "ERROR: backrest-orchestrator: $*" >&2
+  exit 1
+}
+
+# notify <start|success|fail> [message]: best effort, never fails the run.
+notify() {
+  [[ -n "$NOTIFY" ]] || return 0
+  "$NOTIFY" "$PLAN" "$@" || echo "WARNING: backrest-orchestrator: notification not delivered" >&2
+}
 
 is_listed() {
   local needle=$1 entry
@@ -81,14 +94,22 @@ umount_with_retries() {
 # Runs on every exit. A disk that stays online turns the run into a failure.
 cleanup() {
   local status=$? mnt
+  # A second signal must not cut the cleanup short.
+  trap '' TERM INT HUP
   for mnt in "${MOUNTS[@]}" "${COLD_MOUNTS[@]}"; do
     is_listed "$mnt" "${MOUNTED_BY_US[@]:-}" || is_listed "$mnt" "${COLD_MOUNTS[@]:-}" || continue
     mountpoint -q "$mnt" || continue
     if ! umount_with_retries "$mnt"; then
-      echo "ERROR: backrest-orchestrator: failed to unmount $mnt, the disk is still online" >&2
+      FAILURE="failed to unmount $mnt, the disk is still online"
+      echo "ERROR: backrest-orchestrator: ${FAILURE}" >&2
       status=1
     fi
   done
+  if [[ "$status" -eq 0 ]]; then
+    notify success
+  else
+    notify fail "${FAILURE:-exit code ${status}}. Log: ${LOG}"
+  fi
   exit "$status"
 }
 
@@ -181,15 +202,28 @@ if [[ -z "${BACKREST_ORCHESTRATOR_LOGGED:-}" ]]; then
   export BACKREST_ORCHESTRATOR_LOGGED=1
   touch "$LOG"
   chmod 600 "$LOG"
-  exec > >(tee -a "$LOG") 2>&1
+  # tee ignores the signals that stop the script: it keeps writing the log
+  # until cleanup has finished, instead of dying first and cutting it off.
+  exec > >(trap '' TERM INT HUP; exec tee -a "$LOG") 2>&1
 fi
 
 log "start plan=${PLAN} repo=${REPO}"
 [[ -n "$PLAN" && -n "$REPO" ]] || die "plan or repository not set"
 
-# One lock per cold disk session, shared with the restore drill.
+# One lock per cold disk session, shared with the restore drill. A second
+# run stops here without a report: the first one reports its own result.
 exec 9>"$LOCK"
 flock -n 9 || die "already running"
+
+# From here on every exit reports its result and releases the cold disks.
+trap cleanup EXIT
+# A signal ends the run through cleanup too (shutdown, Ctrl-C, a lost
+# session): the cold disks go offline and the failure is reported. Each step
+# has its own time limit (STEP_TIMEOUT), so the run itself cannot hang.
+trap 'FAILURE="stopped by SIGTERM"; exit 143' TERM
+trap 'FAILURE="stopped by SIGINT"; exit 130' INT
+trap 'FAILURE="stopped by SIGHUP"; exit 129' HUP
+notify start
 
 [[ -f "$ENV_FILE" ]] || die "missing $ENV_FILE"
 # shellcheck disable=SC1090
@@ -199,7 +233,6 @@ if [[ "$AUTH_DISABLED" != "true" ]]; then
   [[ -n "${BACKREST_API_PASSWORD:-}" ]] || die "BACKREST_API_PASSWORD missing in $ENV_FILE"
 fi
 
-trap cleanup EXIT
 wait_for_api
 mount_required
 

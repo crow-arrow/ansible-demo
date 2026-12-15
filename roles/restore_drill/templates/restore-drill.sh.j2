@@ -1,0 +1,288 @@
+#!/bin/bash
+# Managed by Ansible - restore drill, started by restore-drill.yml.
+# For every repository, one after another:
+#   1. restic check                           structure of the repository
+#   2. restic check --read-data-subset=P%     a random share of the data
+#   3. restore files of the latest snapshot and compare them with the
+#      originals (only originals unchanged since the snapshot are compared)
+#   4. load the newest Immich database dump of that snapshot into a
+#      throwaway postgres and count the photos
+# A cold-storage disk is mounted for its turn under the orchestrator's lock
+# and unmounted again. The result goes to notify-job as "restore-drill".
+set -euo pipefail
+
+TMP_PARENT={{ restore_drill_tmp_dir | quote }}
+SECRETS={{ restore_drill_secrets_dir | quote }}
+LOCK={{ restore_drill_lock | quote }}
+DATA_PATH={{ restore_drill_data_path | quote }}
+SAMPLE_PERCENT={{ restore_drill_sample_percent | int }}
+SAMPLE_FILES={{ restore_drill_sample_files | int }}
+DUMP_DIR={{ restore_drill_immich_dump_dir | quote }}
+MIN_ASSETS={{ restore_drill_min_assets | int }}
+NOTIFY={{ restore_drill_notify_command | quote }}
+PG=restore-drill-postgres
+
+REPO_IDS=({% for repo in restore_drill_repo_list %} {{ repo.id | quote }}{% endfor %} )
+REPO_URIS=({% for repo in restore_drill_repo_list %} {{ repo.uri | quote }}{% endfor %} )
+# Mountpoint of the cold-storage disk of each repository, "" when always online.
+REPO_MOUNTS=({% for repo in restore_drill_repo_list %} {{ repo.mount | quote if repo.mount else "''" }}{% endfor %} )
+
+FAILURE=""
+MOUNTED=""
+WORK=""
+LOADED=()
+
+die() {
+  FAILURE=$*
+  echo "ERROR: restore-drill: $*" >&2
+  exit 1
+}
+
+log() { echo "=== $(date -Is) $* ==="; }
+
+# notify <start|success|fail> [message]: best effort, never fails the drill.
+notify() {
+  [[ -n "$NOTIFY" ]] || return 0
+  "$NOTIFY" restore-drill "$@" || echo "WARNING: restore-drill: notification not delivered" >&2
+}
+
+cleanup() {
+  local status=$?
+  # A second signal must not cut the cleanup short.
+  trap '' TERM INT HUP
+  docker rm -f "$PG" >/dev/null 2>&1 || true
+  [[ -z "$WORK" ]] || rm -rf -- "$WORK"
+  if [[ -n "$MOUNTED" ]] && ! umount "$MOUNTED"; then
+    FAILURE="failed to unmount $MOUNTED, the disk is still online"
+    echo "ERROR: restore-drill: ${FAILURE}" >&2
+    status=1
+  fi
+  if [[ "$status" -eq 0 ]]; then
+    notify success
+  else
+    notify fail "${FAILURE:-exit code ${status}}"
+  fi
+  exit "$status"
+}
+
+# Repository password and credentials: KEY=VALUE lines, exported for restic
+# only. They never appear on a command line.
+load_env() {
+  local line
+  while IFS= read -r line; do
+    [[ "$line" == *=* ]] || continue
+    export "${line?}"
+    LOADED+=("${line%%=*}")
+  done <"$SECRETS/$1.env"
+}
+
+unload_env() {
+  local name
+  for name in "${LOADED[@]}"; do
+    unset "$name"
+  done
+  LOADED=()
+}
+
+# Picks the files to restore from 'restic ls --json' and writes:
+#   <dir>/include  one path per line (empty: the whole data path)
+#   <dir>/files    the snapshot's metadata of every picked file (JSON)
+#   <dir>/dump     path of the newest Immich dump, or nothing
+pick_files() {
+  python3 -I - "$1" "$DATA_PATH" "$SAMPLE_FILES" "$DUMP_DIR" <<'PY'
+import json, os, random, re, sys
+work, data_path, sample, dump_dir = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+nodes = []
+with open(os.path.join(work, "ls.json")) as fh:
+    for line in fh:
+        node = json.loads(line)
+        if node.get("struct_type") == "node" and node.get("type") == "file":
+            nodes.append(node)
+dump_re = re.compile(r"^immich-db-backup-\d{8}T\d{6}-.*\.sql\.gz$")
+dumps = sorted(n["path"] for n in nodes
+               if dump_dir and os.path.dirname(n["path"]) == dump_dir and dump_re.match(n["name"]))
+dump = dumps[-1] if dumps else ""
+if sample > 0:
+    picked = random.sample(nodes, min(sample, len(nodes)))
+    if dump and dump not in {n["path"] for n in picked}:
+        picked += [n for n in nodes if n["path"] == dump]
+    include = [n["path"] for n in picked]
+else:
+    picked, include = nodes, []
+with open(os.path.join(work, "include"), "w") as fh:
+    fh.write("".join(p + "\n" for p in include))
+with open(os.path.join(work, "files"), "w") as fh:
+    json.dump([{"path": n["path"], "size": n.get("size", 0), "mtime": n["mtime"]} for n in picked], fh)
+with open(os.path.join(work, "dump"), "w") as fh:
+    fh.write(dump)
+print(f"{len(nodes)} files in the snapshot, {len(picked)} picked")
+PY
+}
+
+# Compares every restored file with its original on the data disk. An
+# original that changed or disappeared since the snapshot is skipped.
+compare_files() {
+  python3 -I - "$1" <<'PY'
+import datetime, hashlib, json, os, re, sys
+work = sys.argv[1]
+def sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+def seconds(stamp):
+    # restic writes nanoseconds; Python parses up to microseconds.
+    stamp = re.sub(r"(\.\d{6})\d+", r"\1", stamp).replace("Z", "+00:00")
+    return int(datetime.datetime.fromisoformat(stamp).timestamp())
+compared = skipped = 0
+bad = []
+for item in json.load(open(os.path.join(work, "files"))):
+    restored = os.path.join(work, "restore") + item["path"]
+    if not os.path.isfile(restored):
+        bad.append(item["path"] + " (not restored)")
+        continue
+    if os.path.getsize(restored) != item["size"]:
+        bad.append(item["path"] + " (restored size differs from the snapshot)")
+        continue
+    try:
+        stat = os.stat(item["path"])
+    except FileNotFoundError:
+        skipped += 1
+        continue
+    if stat.st_size != item["size"] or int(stat.st_mtime) != seconds(item["mtime"]):
+        skipped += 1
+        continue
+    compared += 1
+    if sha256(restored) != sha256(item["path"]):
+        bad.append(item["path"] + " (content differs from the original)")
+print(f"{compared} compared with the original, {skipped} skipped (changed since the snapshot)")
+for line in bad[:20]:
+    print("ERROR: " + line, file=sys.stderr)
+if bad:
+    sys.exit(f"{len(bad)} file(s) failed the comparison")
+if compared == 0:
+    sys.exit("no restored file could be compared with an original")
+PY
+}
+
+# Loads the dump into a postgres of the Immich image, without network, and
+# counts the photos that are not in the trash.
+check_dump() {
+  local dump=$1 image env user db assets
+  # Docker's Go templates are kept away from Jinja with inline raw blocks:
+  # a raw block on its own line would eat the newline after it.
+  image=$(docker inspect --format '{% raw %}{{.Config.Image}}{% endraw %}' immich_postgres) \
+    || die "the immich_postgres container is missing: is Immich deployed?"
+  env=$(docker inspect --format '{% raw %}{{range .Config.Env}}{{println .}}{{end}}{% endraw %}' immich_postgres)
+  user=$(sed -n 's/^POSTGRES_USER=//p' <<<"$env")
+  db=$(sed -n 's/^POSTGRES_DB=//p' <<<"$env")
+  [[ -n "$user" && -n "$db" ]] || die "cannot read the database user and name of immich_postgres"
+
+  docker rm -f "$PG" >/dev/null 2>&1 || true
+  docker run -d --name "$PG" --network none \
+    -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_USER="$user" -e POSTGRES_DB="$db" \
+    "$image" >/dev/null
+  # The entrypoint starts postgres once to initialize and then again for real:
+  # wait for the end of the first start before connecting.
+  for _ in $(seq 1 90); do
+    if docker logs "$PG" 2>&1 | grep -q 'PostgreSQL init process complete' \
+        && docker exec "$PG" pg_isready -q -U "$user" -d "$db"; then
+      break
+    fi
+    sleep 2
+  done
+  docker exec "$PG" pg_isready -q -U "$user" -d "$db" || die "the throwaway postgres did not start"
+
+  gunzip -c "$dump" \
+    | docker exec -i "$PG" psql -q -U "$user" -d "$db" -v ON_ERROR_STOP=1 --single-transaction >/dev/null \
+    || die "${ID}: loading $(basename "$dump") failed"
+  assets=$(docker exec "$PG" psql -tA -U "$user" -d "$db" -c 'SELECT count(*) FROM asset WHERE "deletedAt" IS NULL') \
+    || die "${ID}: cannot count the assets in the restored database"
+  docker rm -f "$PG" >/dev/null
+  echo "$(basename "$dump"): ${assets} asset(s)"
+  [[ "$assets" -ge "$MIN_ASSETS" ]] || die "${ID}: the restored database has ${assets} asset(s), expected at least ${MIN_ASSETS}"
+}
+
+drill_repo() {
+  local dir="$WORK/$ID" snapshot dump
+  mkdir -p "$dir"
+
+  log "${ID}: check"
+  restic -r "$URI" --no-cache check || die "${ID}: restic check failed"
+  log "${ID}: check ${SAMPLE_PERCENT}% of the data"
+  restic -r "$URI" --no-cache check --read-data-subset="${SAMPLE_PERCENT}%" \
+    || die "${ID}: reading ${SAMPLE_PERCENT}% of the data failed"
+
+  snapshot=$(restic -r "$URI" --no-cache snapshots --json --latest 1 --path "$DATA_PATH" \
+    | python3 -I -c 'import json, sys; s = json.load(sys.stdin); print(s[-1]["id"] if s else "")') \
+    || die "${ID}: cannot list the snapshots"
+  [[ -n "$snapshot" ]] || die "${ID}: no snapshot of ${DATA_PATH}"
+
+  log "${ID}: restore from snapshot ${snapshot:0:8}"
+  restic -r "$URI" --no-cache ls --json --recursive "$snapshot" "$DATA_PATH" >"$dir/ls.json" \
+    || die "${ID}: cannot list the files of the snapshot"
+  pick_files "$dir" || die "${ID}: cannot pick the files to restore"
+  # An empty list means every file: restore the whole data path.
+  local -a include=(--include "$DATA_PATH")
+  if [[ -s "$dir/include" ]]; then
+    include=()
+    while IFS= read -r path; do
+      include+=(--include "$path")
+    done <"$dir/include"
+  fi
+  restic -r "$URI" --no-cache restore "$snapshot" --target "$dir/restore" "${include[@]}" >/dev/null \
+    || die "${ID}: restore failed"
+  compare_files "$dir" || die "${ID}: restored files do not match the originals"
+
+  dump=$(<"$dir/dump")
+  if [[ -n "$DUMP_DIR" ]]; then
+    [[ -n "$dump" ]] || die "${ID}: no Immich database dump in ${DUMP_DIR} of the snapshot"
+    log "${ID}: load the Immich database dump"
+    check_dump "$dir/restore$dump"
+  fi
+  rm -rf "$dir"
+}
+
+[[ "$(id -u)" -eq 0 ]] || die "run as root"
+trap cleanup EXIT
+# A signal ends the run through cleanup too: the time limit (SIGTERM from
+# timeout), Ctrl-C, or a lost SSH session (SIGHUP). Bash runs the trap once the
+# command it waits for has stopped; timeout signals that command as well.
+trap 'FAILURE="stopped by SIGTERM (time limit?)"; exit 143' TERM
+trap 'FAILURE="stopped by SIGINT"; exit 130' INT
+trap 'FAILURE="stopped by SIGHUP (connection lost?)"; exit 129' HUP
+notify start
+# A new directory, 0700 and owned by root: restored photos and the database
+# dump stay out of other users' reach.
+WORK=$(mktemp -d "${TMP_PARENT}/restore-drill.XXXXXX") \
+  || die "cannot create a work directory in ${TMP_PARENT}"
+
+for i in "${!REPO_IDS[@]}"; do
+  ID=${REPO_IDS[$i]}
+  URI=${REPO_URIS[$i]}
+  MOUNT=${REPO_MOUNTS[$i]}
+
+  if [[ -n "$MOUNT" ]]; then
+    # Waits while the orchestrator has the disk: never two sessions on it.
+    exec 9>"$LOCK"
+    flock -w 7200 9 || die "${ID}: the cold-storage disk stayed busy for 2 hours"
+    if ! mountpoint -q "$MOUNT"; then
+      mount "$MOUNT" && mountpoint -q "$MOUNT" || die "${ID}: failed to mount $MOUNT - is the disk attached?"
+      MOUNTED=$MOUNT
+    fi
+  fi
+
+  load_env "$ID"
+  drill_repo
+  unload_env
+
+  if [[ -n "$MOUNTED" ]]; then
+    umount "$MOUNTED" || die "failed to unmount $MOUNTED, the disk is still online"
+    MOUNTED=""
+  fi
+  [[ -z "$MOUNT" ]] || exec 9>&-
+  log "${ID}: OK"
+done
+
+log "restore drill passed for: ${REPO_IDS[*]}"

@@ -33,3 +33,8 @@ beszel_user_email: "admin@example.com"
 beszel_user_password: "{{ lab_test_password }}"
 beszel_agent_extra_filesystems:
   - { src: /mnt/backup-b, name: disk-b }
+
+# --- notify -------------------------------------------------------------
+# restic: the user of the maintenance jobs (prune, check).
+notify_users: [restic]
+backup_server_notify_command: /usr/local/bin/notify-job

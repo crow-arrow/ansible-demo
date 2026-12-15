@@ -2,7 +2,24 @@
 # TEST VALUES for the lab VM "family-cloud". Shared lab settings: lab.yml.
 
 # --- ufw ----------------------------------------------------------------
-ufw_rules: []
+# The notification sink (lab only). Docker-published ports (Immich, Beszel)
+# bypass ufw and are limited by their bind address instead.
+ufw_rules:
+  - rule: allow
+    port: "{{ lab_sink_http_port }}"
+    proto: tcp
+    from_ip: "{{ hostvars[lab_backup_host].ansible_host }}"
+    comment: "lab sink: Healthchecks pings from the backup VM"
+  - rule: allow
+    port: "{{ lab_sink_http_port }}"
+    proto: tcp
+    from_ip: 172.16.0.0/12
+    comment: "lab sink: ntfy alerts from the Beszel hub container"
+  - rule: allow
+    port: "{{ lab_sink_smtp_port }}"
+    proto: tcp
+    from_ip: 172.16.0.0/12
+    comment: "lab sink: alert emails from the Beszel hub container"
 
 # --- amneziawg ----------------------------------------------------------
 amneziawg_enabled: false
@@ -17,7 +34,20 @@ lab_data_disk:
   fstype: ext4
   opts: "defaults,nofail"
 
+# --- immich -------------------------------------------------------------
+# Test value: letters and digits only, as Immich requires.
+immich_db_password: "labtestdbpassword"
+immich_upload_location: /mnt/data/immich
+# The VM address stands in for the Netbird IP.
+immich_bind: "{{ ansible_host }}"
+immich_timezone: "{{ base_timezone }}"
+# Face recognition needs more memory than the lab VM has.
+immich_machine_learning_enabled: false
+
 # --- backrest -----------------------------------------------------------
+# Same zone as Immich: nightly-b starts after its database dump at 02:00.
+backrest_timezone: "{{ base_timezone }}"
+backrest_notify_command: /usr/local/bin/notify-job
 # Disk C: a loop device made by lab/prepare.yml, ext4 with this fixed lab UUID.
 # noauto: offline except while the orchestrator runs weekly-c.
 backrest_fstab_mounts:
@@ -54,14 +84,18 @@ backrest_plans:
     repo: remote-b
     paths:
       - /mnt/data
-    schedule: "0 1 * * *"
+    schedule: "30 2 * * *"   # after Immich's database dump at 02:00
     # Append-only: this host cannot delete snapshots. Retention runs on "backup".
     keep_all: true
-    # fsck's recovery folder on the data disk: root-only and of no use in a restore.
+    # fsck's recovery folder: root-only and of no use in a restore. A dump
+    # Immich is still writing: only finished dumps count.
     excludes:
       - /mnt/data/lost+found
+      - /mnt/data/immich/backups/*.tmp
+    # High enough not to slow the lab: here it only proves restic takes the flag.
     backup_flags:
       - "--one-file-system"
+      - "--limit-upload=51200"
   - id: weekly-c
     repo: cold-c
     paths:
@@ -72,9 +106,9 @@ backrest_plans:
     forget_weekly: 4
     forget_monthly: 12
     forget_yearly: 0
-    # fsck's recovery folder on the data disk: root-only and of no use in a restore.
     excludes:
       - /mnt/data/lost+found
+      - /mnt/data/immich/backups/*.tmp
     backup_flags:
       - "--one-file-system"
 backrest_orchestrator_enabled: true
@@ -91,3 +125,35 @@ beszel_user_email: "admin@example.com"
 beszel_user_password: "{{ lab_test_password }}"
 beszel_agent_extra_filesystems:
   - { src: /mnt/data, name: disk-a }
+# Hub alerts go to the sink, on both channels so the lab tests both. Plain
+# SMTP without login: the sink speaks neither TLS nor AUTH.
+beszel_alert_channels: [ntfy, email]
+beszel_ntfy_url: "http://{{ lab_sink_address }}:{{ lab_sink_http_port }}/ntfy/lab"
+beszel_alert_email: "admin@example.com"
+beszel_smtp_host: "{{ lab_sink_address }}"
+beszel_smtp_port: "{{ lab_sink_smtp_port }}"
+beszel_smtp_security: none
+beszel_smtp_sender_address: "lab@example.com"
+
+# --- notify -------------------------------------------------------------
+# root: orchestrator and restore drill. backup: Backrest's plan hooks.
+notify_users: [root, backup]
+# Checked every 5 minutes by notify-check, next to the heartbeat. Each name is
+# a Healthchecks check.
+# Lab: no Netbird, so the services answer on the VM address and the
+# Netbird client is not checked.
+notify_service_checks:
+  - name: immich
+    url: "http://{{ immich_bind }}:{{ immich_port }}/api/server/ping"
+    expect: pong
+    netbird: false
+  - name: beszel
+    url: "http://{{ beszel_hub_bind }}:{{ beszel_hub_port }}/api/health"
+    netbird: false
+
+# --- restore drill --------------------------------------------------------
+# The lab restores every file and reads all data. lab/verify.yml uploads
+# photos to Immich before the backups, so the dump must hold some.
+restore_drill_sample_percent: 100
+restore_drill_sample_files: 0
+restore_drill_min_assets: 1

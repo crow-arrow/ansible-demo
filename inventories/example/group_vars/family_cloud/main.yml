@@ -6,12 +6,17 @@
 #   ansible-playbook family-cloud.yml -u ubuntu --tags base
 base_admin_user: admin
 base_admin_pubkey_file: "~/.ssh/id_ed25519.pub"
-base_admin_password_salt: "ChangeMeSalt0001"   # 16 chars of [./A-Za-z0-9]
+# Replace with your own: openssl rand -base64 12 | tr + .
+base_admin_password_salt: "ChangeMeSalt0001"   # refused by the base role as is
 base_timezone: UTC
 ansible_become_password: "{{ vault_admin_password }}"
 
 # --- ufw ----------------------------------------------------------------
 ufw_rules: []
+
+# --- netbird ------------------------------------------------------------
+# Joins with vault_netbird_setup_key. Empty management URL: Netbird Cloud.
+netbird_management_url: ""
 
 # --- amneziawg (optional exit VPN, off by default) -----------------------
 amneziawg_enabled: false
@@ -23,11 +28,21 @@ amneziawg_h2: 100000002
 amneziawg_h3: 100000003
 amneziawg_h4: 100000004
 
+# --- immich -------------------------------------------------------------
+# Photos and Immich's nightly database dumps (backups/, 02:00) on disk A.
+# Reachable on the Netbird address only.
+immich_upload_location: /mnt/data/immich
+immich_bind: "{{ netbird_ip }}"
+immich_timezone: "{{ base_timezone }}"
+
 # --- backrest -----------------------------------------------------------
 # Backrest runs all the time. Two copies of /mnt/data (disk A):
 #   nightly-b  Backrest schedule, to the backup server (rest-server, append-only)
 #   weekly-c   cold disk C, in fstab with noauto: the orchestrator mounts it,
 #              runs the plan, prunes, checks monthly and unmounts it again.
+# Both start after Immich's database dump at 02:00, in the same time zone, so
+# every backup holds the photos and a dump of the same night.
+backrest_timezone: "{{ base_timezone }}"
 backrest_fstab_mounts:
   - { src: "UUID=00000000-0000-0000-0000-000000000000", path: /mnt/backup-c, fstype: ext4, opts: "noauto" }
 # Disk A (/mnt/data) too: without it a backup would save an empty directory.
@@ -39,8 +54,8 @@ backrest_users:
     password_bcrypt: "{{ vault_backrest_password_bcrypt }}"
 backrest_repos:
   - id: remote-b
-    # The backup server's Netbird IP once that role lands.
-    uri: "rest:http://192.0.2.20:8000/family-cloud/"
+    # The backup server's Netbird address.
+    uri: "rest:http://{{ hostvars[groups['backup_server'] | first].netbird_ip }}:8000/family-cloud/"
     password: "{{ vault_restic_remote_password }}"
     env:
       - "RESTIC_REST_USERNAME=family-cloud"
@@ -58,14 +73,20 @@ backrest_plans:
     repo: remote-b
     paths:
       - /mnt/data
-    schedule: "0 1 * * *"
+    schedule: "30 2 * * *"   # after Immich's database dump at 02:00
     # Append-only: this host cannot delete snapshots. Retention runs on the backup server.
     keep_all: true
-    # fsck's recovery folder on the data disk: root-only and of no use in a restore.
+    # fsck's recovery folder: root-only and of no use in a restore. A dump
+    # Immich is still writing: only finished dumps count.
     excludes:
       - /mnt/data/lost+found
+      - /mnt/data/immich/backups/*.tmp
+    # Upload limit in KiB/s (2560 = about 20 Mbit/s): the first backup of a
+    # large library runs for days, and must leave the home uplink usable.
+    # Set it to about half of your upload speed.
     backup_flags:
       - "--one-file-system"
+      - "--limit-upload=2560"
   - id: weekly-c
     repo: cold-c
     paths:
@@ -76,17 +97,45 @@ backrest_plans:
     forget_weekly: 4
     forget_monthly: 12
     forget_yearly: 0
-    # fsck's recovery folder on the data disk: root-only and of no use in a restore.
     excludes:
       - /mnt/data/lost+found
+      - /mnt/data/immich/backups/*.tmp
     backup_flags:
       - "--one-file-system"
 backrest_orchestrator_enabled: true
 backrest_orchestrator_plan: weekly-c
 backrest_orchestrator_api_password: "{{ vault_backrest_api_password }}"
 backrest_orchestrator_cron_enabled: true
+backrest_orchestrator_cron: "30 4 * * 6"   # Saturday, after nightly-b
+backrest_notify_command: /usr/local/bin/notify-job
 
 # --- beszel -------------------------------------------------------------
-beszel_hub_bind: "127.0.0.1"   # becomes the Netbird IP once that role lands
+# The agent on the backup server connects to the hub over Netbird.
+beszel_hub_bind: "{{ netbird_ip }}"
 beszel_agent_extra_filesystems:
   - { src: /mnt/data, name: disk-a }
+# Hub alerts (disk, CPU, SMART) go to ntfy (vault_beszel_ntfy_url). A host
+# that goes silent is Healthchecks' (heartbeat), so it is not reported twice.
+# For email as well: add email to the list; the SMTP password is in the vault.
+beszel_alert_channels: [ntfy]
+beszel_alert_email: admin@example.com
+beszel_smtp_host: smtp.example.com
+beszel_smtp_username: alerts@example.com
+beszel_smtp_sender_address: alerts@example.com
+
+# --- notify -------------------------------------------------------------
+# The Healthchecks URL: group_vars/all.
+# root: orchestrator and restore drill. backup: Backrest's plan hooks.
+notify_users: [root, backup]
+# Checked every 5 minutes by notify-check, next to the heartbeat. Each name is
+# a Healthchecks check.
+# The services answer on the addresses the family and the admin use: the
+# Netbird address, with the Netbird client connected.
+notify_service_checks:
+  - name: immich
+    url: "http://{{ immich_bind }}:{{ immich_port }}/api/server/ping"
+    expect: pong
+    netbird: true
+  - name: beszel
+    url: "http://{{ beszel_hub_bind }}:{{ beszel_hub_port }}/api/health"
+    netbird: true

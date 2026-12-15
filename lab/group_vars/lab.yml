@@ -21,3 +21,17 @@ base_ssh_allow_users:
   - admin
   - ubuntu
 base_timezone: Europe/Berlin
+
+# --- netbird ------------------------------------------------------------
+# Not in the lab: it needs a Netbird account. The VMs reach each other over
+# the Multipass network, and the VM addresses stand in for Netbird addresses.
+netbird_enabled: false
+
+# --- notify -------------------------------------------------------------
+# lab/files/notify-sink.py on family-cloud stands in for ntfy, Healthchecks
+# and the SMTP server. It logs every message for lab/verify.yml.
+lab_sink_address: "{{ hostvars[lab_cloud_host].ansible_host }}"
+lab_sink_http_port: 8099
+lab_sink_smtp_port: 2525
+lab_sink_log: /var/lib/lab-notify-sink/notifications.jsonl
+notify_healthchecks_url: "http://{{ lab_sink_address }}:{{ lab_sink_http_port }}/hc"

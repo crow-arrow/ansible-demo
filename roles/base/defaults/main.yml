@@ -9,8 +9,10 @@ base_admin_pubkey_file: "~/.ssh/id_ed25519.pub"
 # also used as ansible_become_password. Set true only on throwaway lab VMs.
 base_sudo_nopasswd: false
 base_admin_password: "{{ vault_admin_password | default('') }}"
-# Fixed salt keeps the password hash idempotent. 16 chars of [./A-Za-z0-9].
-base_admin_password_salt: "ChangeMeSalt0001"
+# Fixed salt keeps the password hash idempotent. 16 chars of [./A-Za-z0-9],
+# your own per host (not secret, but a shared one defeats its purpose):
+#   openssl rand -base64 12 | tr + .
+base_admin_password_salt: ""
 
 # Key-only SSH. The role refuses to lock down without an authorized key.
 base_ssh_lockdown: true

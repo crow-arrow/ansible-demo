@@ -1,0 +1,46 @@
+---
+# notify-job: one command for every scheduled job and check to report its
+# result to Healthchecks (healthchecks.io or self-hosted).
+#   notify-job <job> start|success|fail [message]
+#
+# Healthchecks is the one place that tells a person about jobs and checks:
+# one check per job, created on its first ping. It raises an alert once when
+# a job fails or does not run on time, and once when it is back. Where the
+# alert goes (ntfy push, email) is set in its integrations, not here.
+# Hardware alerts (disk, CPU, SMART) come from the Beszel hub instead.
+
+notify_command: /usr/local/bin/notify-job
+notify_config_dir: /etc/notify-job
+# Users that run jobs. Each gets its own config file, readable only by itself:
+# root (orchestrator, restore drill), the Backrest user, the rest-server user.
+notify_users: [root]
+
+# --- Healthchecks ----------------------------------------------------------
+# Ping URL with the project's ping key: https://hc-ping.com/<ping-key>
+# Anyone with the key can ping, so it lives in the vault.
+notify_healthchecks_url: "{{ vault_notify_healthchecks_url | default('') }}"
+# Create a missing check on its first ping (?create=1).
+notify_healthchecks_create: true
+
+# --- checks ----------------------------------------------------------------
+# One systemd timer, notify-check, runs the host's checks. Each is a
+# Healthchecks check of its own; in Healthchecks, set its period to
+# notify_check_interval.
+#
+# The heartbeat: a ping that says this host is up. When the host is down, the
+# pings stop and Healthchecks raises the alert: nothing on a dead host can.
+notify_heartbeat_enabled: true
+notify_heartbeat_job: "heartbeat-{{ inventory_hostname | lower | regex_replace('[^a-z0-9-]', '-') }}"
+# Service checks. Every run reports success, or fail with the reason; the
+# Healthchecks check stays red until the service answers again.
+#   - name: immich        Healthchecks check name: a-z, 0-9 and -
+#     url: http://...     must answer with a 2xx status
+#     expect: pong        text the answer must contain (optional)
+#     netbird: true       the Netbird client must be connected too (optional)
+notify_service_checks: []
+notify_check_interval: 5min
+# The checks run as this system user: no shell, no password, own group.
+# It reads its own config file and talks to the services and Healthchecks.
+notify_check_user: notify-check
+
+notify_timeout_sec: 10

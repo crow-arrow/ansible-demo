@@ -1,0 +1,4 @@
+# Managed by Ansible - notify-job settings for this user (sourced by bash).
+HC_URL={{ notify_healthchecks_url | quote }}
+HC_CREATE={{ notify_healthchecks_create | bool | lower }}
+TIMEOUT={{ notify_timeout_sec | int }}

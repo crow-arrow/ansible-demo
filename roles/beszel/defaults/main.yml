@@ -71,3 +71,45 @@ beszel_agent_smart: false
 # Mount points to show as extra filesystems (disk usage).
 # Example: [{ src: /mnt/backup-b, name: disk-b }]
 beszel_agent_extra_filesystems: []
+
+# --- where alerts go ------------------------------------------------------
+# The hub sends its own alerts: disk, CPU and SMART of each host. Jobs, checks
+# and a host that goes silent are Healthchecks' (role notify), so each problem
+# reaches a person once. Any of ntfy (push), email (SMTP). Applied when they
+# change; changes made later in the hub UI are reverted on the next run.
+beszel_alert_channels: [ntfy]
+# Topic URL, e.g. https://ntfy.sh/<long-random-topic>. On ntfy.sh the topic
+# name works like a password, so it lives in the vault.
+beszel_ntfy_url: "{{ vault_beszel_ntfy_url | default('') }}"
+# Access token of a protected topic (self-hosted ntfy). Empty: none.
+beszel_ntfy_token: "{{ vault_beszel_ntfy_token | default('') }}"
+# ntfy priority: 1 (min) to 5 (max). 4 is "high".
+beszel_ntfy_priority: 4
+# Only for the email channel: recipient and SMTP server.
+beszel_alert_email: ""
+beszel_smtp_host: ""
+beszel_smtp_port: 587
+# starttls or tls (implicit TLS). The hub uses STARTTLS when the server
+# offers it; it cannot require it.
+beszel_smtp_security: starttls
+# Empty: send without logging in.
+beszel_smtp_username: ""
+beszel_smtp_password: "{{ vault_beszel_smtp_password | default('') }}"
+beszel_smtp_sender_address: ""
+beszel_smtp_sender_name: Beszel
+# Change marker: the last settings sent to the hub (holds the SMTP password).
+beszel_smtp_state_file: "{{ beszel_project_dir }}/smtp.json"
+
+# Alerts of this host's system, set on the hub (agent hosts too). min is the
+# number of minutes the condition must last. Alerts set in the hub UI for
+# names not listed here stay as they are.
+#   Disk    the fullest filesystem, extra filesystems included, in percent
+#   CPU     in percent
+# No Status alert (host or agent down): a host that goes silent is the
+# heartbeat's, in Healthchecks, and would otherwise be reported twice.
+beszel_alerts:
+  - { name: Disk, value: 85, min: 10 }
+  - { name: CPU, value: 90, min: 10 }
+# The agent registers under the host name.
+beszel_system_name: "{{ ansible_facts['hostname'] }}"
+beszel_system_wait_retries: 30
