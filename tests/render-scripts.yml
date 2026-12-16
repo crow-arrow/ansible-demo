@@ -1,0 +1,73 @@
+---
+# Renders every shell script template for each host of an inventory, on the
+# control machine only, so CI can run shellcheck on what the hosts would get.
+#   ansible-playbook tests/render-scripts.yml -e render_dir=/path/to/out
+# Nothing connects to a host and no role task runs: the roles are imported
+# with "when: false" for their defaults and vars alone.
+- name: Render the shell scripts
+  hosts: all
+  gather_facts: false
+  connection: local
+  become: false
+  vars:
+    render_host_dir: "{{ render_dir }}/{{ inventory_hostname }}"
+  tasks:
+    # Set by the netbird role at run time, and read through hostvars by the
+    # other host: a fact, not a play var. Any documentation address will do.
+    - name: Stand in for the Netbird address
+      ansible.builtin.set_fact:
+        netbird_ip: 198.51.100.10
+
+    # immich and beszel for the ports the service checks name.
+    - name: Load the immich role
+      ansible.builtin.import_role:
+        name: immich
+      when: false
+
+    - name: Load the beszel role
+      ansible.builtin.import_role:
+        name: beszel
+      when: false
+
+    - name: Load the notify role
+      ansible.builtin.import_role:
+        name: notify
+      when: false
+
+    - name: Load the backrest role
+      ansible.builtin.import_role:
+        name: backrest
+      when: false
+
+    - name: Load the backup_server role
+      ansible.builtin.import_role:
+        name: backup_server
+      when: false
+
+    - name: Load the restore_drill role
+      ansible.builtin.import_role:
+        name: restore_drill
+      when: false
+
+    - name: Create the output directory
+      ansible.builtin.file:
+        path: "{{ render_host_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Render the scripts this host gets
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../roles/{{ item.role }}/templates/{{ item.name }}.sh.j2"
+        dest: "{{ render_host_dir }}/{{ item.name }}.sh"
+        mode: "0644"
+      loop:
+        - { role: notify, name: notify-job, group: all }
+        - { role: notify, name: notify-check, group: all }
+        - { role: backrest, name: backrest-orchestrator, group: family_cloud }
+        - { role: restore_drill, name: restore-drill, group: family_cloud }
+        - { role: backup_server, name: backup-server-maintenance, group: backup_server }
+      loop_control:
+        label: "{{ item.name }}"
+      when:
+        - item.group in group_names or item.group == 'all'
+        - item.name != 'backrest-orchestrator' or backrest_orchestrator_enabled | bool

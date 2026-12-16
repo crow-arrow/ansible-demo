@@ -377,33 +377,94 @@
   when: backrest_orchestrator_enabled | bool
   tags: [backrest, backrest_orchestrator]
 
+# Root-owned and run with "python3 -I" by the script, which runs as root.
+- name: Install the orchestrator's API helper
+  ansible.builtin.copy:
+    src: backrest-orchestrator-api.py
+    dest: "{{ backrest_orchestrator_helper }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: backrest_orchestrator_enabled | bool
+  tags: [backrest, backrest_orchestrator]
+
 - name: Remove Backrest orchestrator files when disabled
   ansible.builtin.file:
     path: "{{ item }}"
     state: absent
   loop:
     - "{{ backrest_orchestrator_script }}"
+    - "{{ backrest_orchestrator_helper }}"
     - "{{ backrest_orchestrator_env_file }}"
   when: not (backrest_orchestrator_enabled | bool)
   tags: [backrest, backrest_orchestrator]
 
-- name: Install Backrest orchestrator cron
+- name: Check the orchestrator schedule
+  ansible.builtin.command:
+    argv: [systemd-analyze, calendar, "{{ backrest_orchestrator_on_calendar }}"]
+  changed_when: false
+  check_mode: false
+  when:
+    - backrest_orchestrator_enabled | bool
+    - backrest_orchestrator_timer_enabled | bool
+  tags: [backrest, backrest_orchestrator]
+
+# The service is installed whenever the orchestrator is: it is also the way to
+# start a run by hand (systemctl start backrest-orchestrator).
+- name: Install the orchestrator service and timer
   ansible.builtin.template:
-    src: backrest-orchestrator.cron.j2
-    dest: "{{ backrest_orchestrator_cron_file }}"
+    src: "{{ item }}.j2"
+    dest: /etc/systemd/system/{{ item }}
     owner: root
     group: root
     mode: "0644"
-  when:
-    - backrest_orchestrator_enabled | bool
-    - backrest_orchestrator_cron_enabled | bool
+  loop:
+    - backrest-orchestrator.service
+    - backrest-orchestrator.timer
+  notify: Reload systemd for the orchestrator
+  when: backrest_orchestrator_enabled | bool
   tags: [backrest, backrest_orchestrator]
 
-- name: Remove Backrest orchestrator cron when disabled
+- name: Apply the orchestrator units
+  ansible.builtin.meta: flush_handlers
+  tags: [backrest, backrest_orchestrator]
+
+- name: Start the orchestrator timer
+  ansible.builtin.systemd:
+    name: backrest-orchestrator.timer
+    state: started
+    enabled: true
+  when:
+    - backrest_orchestrator_enabled | bool
+    - backrest_orchestrator_timer_enabled | bool
+  tags: [backrest, backrest_orchestrator]
+
+- name: Look for the orchestrator timer
+  ansible.builtin.stat:
+    path: /etc/systemd/system/backrest-orchestrator.timer
+  register: backrest_orchestrator_timer_unit
+  when: not (backrest_orchestrator_enabled | bool and backrest_orchestrator_timer_enabled | bool)
+  tags: [backrest, backrest_orchestrator]
+
+- name: Stop the orchestrator timer when it is off
+  ansible.builtin.systemd:
+    name: backrest-orchestrator.timer
+    state: stopped
+    enabled: false
+  when:
+    - not (backrest_orchestrator_enabled | bool and backrest_orchestrator_timer_enabled | bool)
+    - backrest_orchestrator_timer_unit.stat.exists
+  tags: [backrest, backrest_orchestrator]
+
+- name: Remove the orchestrator units when the orchestrator is off
   ansible.builtin.file:
-    path: "{{ backrest_orchestrator_cron_file }}"
+    path: /etc/systemd/system/{{ item }}
     state: absent
-  when: not (backrest_orchestrator_enabled | bool and backrest_orchestrator_cron_enabled | bool)
+  loop:
+    - backrest-orchestrator.service
+    - backrest-orchestrator.timer
+  notify: Reload systemd for the orchestrator
+  when: not (backrest_orchestrator_enabled | bool)
   tags: [backrest, backrest_orchestrator]
 
 - name: Remove legacy backup cron drop-ins
@@ -411,7 +472,4 @@
     path: "{{ item }}"
     state: absent
   loop: "{{ backrest_orchestrator_remove_cron_files }}"
-  when:
-    - backrest_orchestrator_enabled | bool
-    - backrest_orchestrator_cron_enabled | bool
   tags: [backrest, backrest_orchestrator]

@@ -1,0 +1,10 @@
+# Managed by Ansible
+[Unit]
+Description=Run the Backrest cold-storage orchestrator
+
+[Timer]
+OnCalendar={{ backrest_orchestrator_on_calendar }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

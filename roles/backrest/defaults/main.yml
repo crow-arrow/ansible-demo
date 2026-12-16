@@ -98,11 +98,13 @@ backrest_cold_mounts: >-
 # Cold-storage wrapper for one plan, Backrest keeps running throughout:
 #   mount -> Backup via API (plan retention runs forget) -> prune -> check
 #   (every backrest_orchestrator_check_interval_days) -> umount with retries.
-# The plan's own schedule stays disabled; system cron wakes this script.
+# The plan's own schedule stays disabled; a systemd timer wakes this script.
 backrest_orchestrator_enabled: false
 backrest_orchestrator_plan: ""
 backrest_orchestrator_mounts: "{{ backrest_cold_mounts }}"
 backrest_orchestrator_script: /usr/local/sbin/backrest-orchestrator.sh
+# Reads the API's JSON answers for the script (files/backrest-orchestrator-api.py).
+backrest_orchestrator_helper: /usr/local/lib/backrest-orchestrator-api.py
 backrest_orchestrator_env_file: /etc/backrest/orchestrator.env
 backrest_orchestrator_log: /var/log/backrest-orchestrator.log
 # Shared with the restore drill. In /run, where only root writes: in the
@@ -121,8 +123,16 @@ backrest_orchestrator_api_password: "{{ vault_backrest_api_password | default(''
 # Upper bound for each step (backup, prune, check).
 backrest_orchestrator_api_timeout_sec: 14400
 backrest_orchestrator_ready_timeout_sec: 120
-backrest_orchestrator_cron_enabled: false
-backrest_orchestrator_cron: "30 2 * * 6"   # Saturday 02:30
-backrest_orchestrator_cron_file: /etc/cron.d/backrest-orchestrator
-# Old cron drop-ins to delete when the orchestrator takes over.
-backrest_orchestrator_remove_cron_files: []
+# systemd timer (backrest-orchestrator.timer). OnCalendar syntax, checked
+# with systemd-analyze: man systemd.time. A run missed while the host was off
+# starts after the next boot (Persistent=true), which cron would skip.
+backrest_orchestrator_timer_enabled: false
+backrest_orchestrator_on_calendar: "Sat *-*-* 02:30:00"
+# Limit of the whole run (TimeoutStartSec), above the step limits added up.
+# At the limit systemd stops it with SIGTERM: the disk goes offline, the
+# failure is reported.
+backrest_orchestrator_timeout: 12h
+# Cron drop-ins to delete: the one older versions of this role installed, and
+# any other that ran backups before the orchestrator took over.
+backrest_orchestrator_remove_cron_files:
+  - /etc/cron.d/backrest-orchestrator

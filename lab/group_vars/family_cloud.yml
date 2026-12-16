@@ -114,8 +114,10 @@ backrest_plans:
 backrest_orchestrator_enabled: true
 backrest_orchestrator_plan: weekly-c
 backrest_orchestrator_api_password: "{{ lab_test_password }}"
-# No cron in the lab: lab/verify.yml runs weekly-c by hand.
-backrest_orchestrator_cron_enabled: false
+# The timer is installed and active, but due far in the future: lab/verify.yml
+# starts the service itself, and a run of its own would clash with the tests.
+backrest_orchestrator_timer_enabled: true
+backrest_orchestrator_on_calendar: "2099-01-01 00:00:00"
 
 # --- beszel -------------------------------------------------------------
 # The VM address stands in for the Netbird IP: the agent on "backup"
@@ -152,8 +154,10 @@ notify_service_checks:
     netbird: false
 
 # --- restore drill --------------------------------------------------------
-# The lab restores every file and reads all data. lab/verify.yml uploads
-# photos to Immich before the backups, so the dump must hold some.
+# The lab reads all data, and restores a few random files of the snapshot:
+# a sample, not every file (0), so the random pick runs as in production.
+# lab/verify.yml uploads photos to Immich before the backups, so the dump
+# must hold some.
 restore_drill_sample_percent: 100
-restore_drill_sample_files: 0
+restore_drill_sample_files: 5
 restore_drill_min_assets: 1

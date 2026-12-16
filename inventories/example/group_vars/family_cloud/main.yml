@@ -105,8 +105,8 @@ backrest_plans:
 backrest_orchestrator_enabled: true
 backrest_orchestrator_plan: weekly-c
 backrest_orchestrator_api_password: "{{ vault_backrest_api_password }}"
-backrest_orchestrator_cron_enabled: true
-backrest_orchestrator_cron: "30 4 * * 6"   # Saturday, after nightly-b
+backrest_orchestrator_timer_enabled: true
+backrest_orchestrator_on_calendar: "Sat *-*-* 04:30:00"   # after nightly-b
 backrest_notify_command: /usr/local/bin/notify-job
 
 # --- beszel -------------------------------------------------------------

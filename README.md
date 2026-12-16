@@ -79,13 +79,13 @@ before the alert.
 | `heartbeat-<host>`, one per host | Simple: every 5 minutes | 10 minutes | `notify-check.timer` |
 | `immich`, `beszel` | Simple: every 5 minutes | 10 minutes | `notify-check.timer` |
 | `nightly-b` | Cron: `30 2 * * *` | 2 hours | Backrest plan hooks |
-| `weekly-c` | Cron: `30 4 * * 6` | 4 hours | cold-disk orchestrator |
+| `weekly-c` | Cron: `30 4 * * 6` | 4 hours | `backrest-orchestrator.timer` |
 | `backup-server-prune` | Cron: `0 13 * * 0` | 2 hours | timer on the backup server |
 | `backup-server-check` | Simple: every 35 days | 1 day | timer on the backup server, first Sunday of the month |
 | `restore-drill` | Simple: every 31 days | 7 days | `restore-drill.yml`, run by hand |
 
 The schedules match the example inventory and the role defaults. Change them here when
-you change `backrest_plans`, `backrest_orchestrator_cron` or `backup_server_*_schedule`.
+you change `backrest_plans`, `backrest_orchestrator_on_calendar` or `backup_server_*_schedule`.
 
 ### Restore drill
 

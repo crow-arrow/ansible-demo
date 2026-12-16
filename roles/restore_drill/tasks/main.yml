@@ -6,23 +6,6 @@
       - restore_drill_repos | difference(backrest_repos | map(attribute='id')) | length == 0
     fail_msg: "restore_drill_repos must list ids from backrest_repos."
 
-# Id, uri and the cold-storage mountpoint each repository needs, without
-# passwords: the script template loops over this list.
-- name: Build the repository list for the drill
-  ansible.builtin.set_fact:
-    restore_drill_repo_list: >-
-      {%- set cold = backrest_fstab_mounts | default([])
-            | selectattr('opts', 'search', 'noauto') | map(attribute='path') | list -%}
-      {%- set out = [] -%}
-      {%- for repo in backrest_repos if repo.id in restore_drill_repos -%}
-      {%- set ns = namespace(mount='') -%}
-      {%- for mount in cold if repo.uri == mount or repo.uri.startswith(mount ~ '/') -%}
-      {%- set ns.mount = mount -%}
-      {%- endfor -%}
-      {%- set _ = out.append({'id': repo.id, 'uri': repo.uri, 'mount': ns.mount}) -%}
-      {%- endfor -%}
-      {{ out }}
-
 - name: Install restic
   ansible.builtin.apt:
     name: restic
@@ -37,6 +20,15 @@
     owner: root
     group: root
     mode: "0700"
+
+# Root-owned and run with "python3 -I" by the script, which runs as root.
+- name: Install the drill helper
+  ansible.builtin.copy:
+    src: restore-drill.py
+    dest: "{{ restore_drill_helper }}"
+    owner: root
+    group: root
+    mode: "0644"
 
 - name: Skip the drill in check mode
   ansible.builtin.debug:
