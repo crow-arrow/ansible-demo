@@ -154,9 +154,8 @@ notify_service_checks:
     netbird: false
 
 # --- restore drill --------------------------------------------------------
-# The lab reads all data, and restores 5 random files plus the newest dump:
-# about 60 files are in a snapshot (3 photos, their previews, Immich's own
-# files), so the random pick runs as it does with the default 20.
+# The lab reads all data, and restores a few random files of the snapshot:
+# a sample, not every file (0), so the random pick runs as in production.
 # lab/verify.yml uploads photos to Immich before the backups, so the dump
 # must hold some.
 restore_drill_sample_percent: 100
