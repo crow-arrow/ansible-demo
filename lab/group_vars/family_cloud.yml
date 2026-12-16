@@ -161,3 +161,6 @@ notify_service_checks:
 restore_drill_sample_percent: 100
 restore_drill_sample_files: 5
 restore_drill_min_assets: 1
+# As for the orchestrator: the timer is installed and active, but due far in
+# the future. make lab-verify starts the drill itself (restore-drill.yml).
+restore_drill_on_calendar: "2099-01-01 00:00:00"

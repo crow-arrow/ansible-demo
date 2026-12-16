@@ -1,0 +1,17 @@
+# Managed by Ansible
+[Unit]
+Description=Restore drill: restore from the backups and check the result
+Wants=network-online.target
+After=network-online.target docker.service backrest.service
+
+[Service]
+Type=oneshot
+ExecStart={{ restore_drill_script }}
+TimeoutStartSec={{ restore_drill_timeout }}
+# The cleanup after a stop removes the throwaway postgres, unmounts disk C and
+# reports: more than the default 90 seconds before SIGKILL.
+TimeoutStopSec=10min
+# No PrivateTmp, ProtectSystem or other namespacing: they give the service its
+# own mount namespace. Disk C mounted there would be invisible to the
+# orchestrator, which shares the disk through the lock and checks with
+# mountpoint whether it is online.

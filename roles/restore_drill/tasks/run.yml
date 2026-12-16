@@ -1,0 +1,57 @@
+---
+# Runs the drill now, through its service as the timer does, and shows its
+# log. Used by restore-drill.yml after tasks/main.yml.
+- name: Skip the drill in check mode
+  ansible.builtin.debug:
+    msg: >-
+      SKIPPED: the restore drill mounts disk C and restores data, so it has no
+      dry run. Run it without --check.
+  when: ansible_check_mode
+
+- name: Run the drill
+  when: not ansible_check_mode
+  block:
+    # A check: it mounts, restores and loads only temporarily and cleans up
+    # after itself, so it leaves the host as it found it. Starting a oneshot
+    # service waits until it ends; a drill the timer already started is
+    # joined, not run twice. At restore_drill_timeout systemd stops it with
+    # SIGTERM, on which the script still cleans up (disk C offline, failure
+    # reported).
+    - name: Restore, compare and load the database dump
+      ansible.builtin.systemd:
+        name: restore-drill.service
+        state: started
+      changed_when: false
+      failed_when: false
+
+    # The systemd module without a state only reads the unit.
+    - name: Read the result of the drill
+      ansible.builtin.systemd:
+        name: restore-drill.service
+      register: restore_drill_unit
+
+    - name: Read the drill log
+      ansible.builtin.command:
+        argv:
+          - journalctl
+          - --no-pager
+          - --output=cat
+          - _SYSTEMD_INVOCATION_ID={{ restore_drill_unit.status.InvocationID }}
+      register: restore_drill_log
+      changed_when: false
+
+    - name: Show the drill log
+      ansible.builtin.debug:
+        msg: "{{ restore_drill_log.stdout_lines }}"
+
+    - name: Check the drill passed
+      ansible.builtin.assert:
+        that:
+          - restore_drill_unit.status.Result == 'success'
+        fail_msg: >-
+          {{ 'The restore drill hit its time limit (' ~ restore_drill_timeout ~ ').'
+             if restore_drill_unit.status.Result == 'timeout' else
+             'The restore drill failed (' ~ restore_drill_unit.status.Result ~
+             ', exit code ' ~ restore_drill_unit.status.ExecMainStatus ~ ').' }}
+          See the log above, or: journalctl -u restore-drill
+        success_msg: "OK: restore drill passed for {{ restore_drill_repos | join(', ') }}"

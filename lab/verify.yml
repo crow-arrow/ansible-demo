@@ -408,6 +408,23 @@
           and {{ lab_orchestrator_timer.status.ActiveState }}, not enabled and active.
         success_msg: "OK: backrest-orchestrator.timer is enabled and waiting"
 
+    # The drill itself runs after these checks: restore-drill.yml starts the
+    # service the timer starts.
+    - name: Read the restore drill timer
+      ansible.builtin.systemd:
+        name: restore-drill.timer
+      register: lab_drill_timer
+
+    - name: Check the restore drill timer is enabled and waiting
+      ansible.builtin.assert:
+        that:
+          - lab_drill_timer.status.UnitFileState == 'enabled'
+          - lab_drill_timer.status.ActiveState == 'active'
+        fail_msg: >-
+          restore-drill.timer is {{ lab_drill_timer.status.UnitFileState }}
+          and {{ lab_drill_timer.status.ActiveState }}, not enabled and active.
+        success_msg: "OK: restore-drill.timer is enabled and waiting"
+
     # Through the unit the timer starts, as the schedule would: this also
     # proves the disk it mounts is visible to Backrest outside the unit.
     - name: Run weekly-c through the orchestrator service

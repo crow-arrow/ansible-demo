@@ -1,5 +1,6 @@
 #!/bin/bash
-# Managed by Ansible - restore drill, started by restore-drill.yml.
+# Managed by Ansible - restore drill, run by restore-drill.service: once a
+# month from restore-drill.timer, or now from restore-drill.yml.
 # For every repository, one after another:
 #   1. restic check                           structure of the repository
 #   2. restic check --read-data-subset=P%     a random share of the data

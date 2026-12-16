@@ -6,9 +6,9 @@
 #   ansible-playbook family-cloud.yml --ask-vault-pass
 #   ansible-playbook family-cloud.yml --limit backup_server --tags backup_server
 #
-# Tags: base, ufw, netbird, docker, amneziawg, immich, backrest, backup_server,
-#       beszel, notify
-# Restore drill: restore-drill.yml.
+# Tags: base, ufw, netbird, docker, amneziawg, immich, backrest, restore_drill,
+#       backup_server, beszel, notify
+# Restore drill now: restore-drill.yml.
 
 # First the base, the firewall and the overlay on both hosts: services bind to
 # the Netbird address, and each host needs the other's (fact netbird_ip,
@@ -41,6 +41,9 @@
       tags: [immich]
     - role: backrest
       tags: [backrest]
+    # Installs the drill and its monthly timer; restore-drill.yml runs it now.
+    - role: restore_drill
+      tags: [restore_drill]
     - role: beszel
       tags: [beszel]
     # Last: it writes a config for the users the roles above create.

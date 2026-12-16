@@ -82,21 +82,33 @@ before the alert.
 | `weekly-c` | Cron: `30 4 * * 6` | 4 hours | `backrest-orchestrator.timer` |
 | `backup-server-prune` | Cron: `0 13 * * 0` | 2 hours | timer on the backup server |
 | `backup-server-check` | Simple: every 35 days | 1 day | timer on the backup server, first Sunday of the month |
-| `restore-drill` | Simple: every 31 days | 7 days | `restore-drill.yml`, run by hand |
+| `restore-drill` | Simple: every 35 days | 1 day | `restore-drill.timer`, first Saturday of the month |
 
 The schedules match the example inventory and the role defaults. Change them here when
-you change `backrest_plans`, `backrest_orchestrator_on_calendar` or `backup_server_*_schedule`.
+you change `backrest_plans`, `backrest_orchestrator_on_calendar`, `backup_server_*_schedule`
+or `restore_drill_on_calendar`.
 
 ### Restore drill
+
+`restore-drill.timer` runs it on the first Saturday of the month at 09:00
+(`restore_drill_on_calendar`), after weekly-c: disk C is attached on Saturdays, and the
+drill restores the snapshot weekly-c has just written. If weekly-c is still running, the
+drill waits for the disk. A run missed while the host was off is not made up on another
+day, when disk C is away; Healthchecks reports the missed month. To run it now and see
+its log:
 
 ```bash
 ansible-playbook restore-drill.yml --ask-vault-pass
 ```
 
-Run it once a month. For each repository (disk C is mounted for its turn): `restic check`,
+Both start the same `restore-drill.service`, so a run never doubles up; its log is in
+`journalctl -u restore-drill`. The repository credentials it needs stay on the family
+cloud in `/etc/restore-drill`, root only, as they already are in Backrest's config.
+
+For each repository (disk C is mounted for its turn): `restic check`,
 read 5% of the data, restore 20 random files of the latest snapshot and compare them with
 the originals, then load the newest Immich dump into a throwaway postgres and count the
-photos. The lab runs it with 100% of the data and every file.
+photos. The lab reads 100% of the data and restores 5 random files.
 
 ### Netbird access policy
 
@@ -160,7 +172,7 @@ ansible-playbook family-cloud.yml --ask-vault-pass --limit backup_server --tags 
 | `backup_server` | rest-server (append-only, private repos), server-side prune and check |
 | `beszel` | Monitoring: hub in a container, agent as a hardened systemd service, alerts |
 | `notify` | `notify-job`: job results to Healthchecks, ntfy and email; `notify-check`: host heartbeat and service checks |
-| `restore_drill` | The restore drill run by `restore-drill.yml` |
+| `restore_drill` | The restore drill: monthly systemd timer, or now with `restore-drill.yml` |
 
 Every download is pinned to a version and checked against a SHA-256 checksum. Admin UIs
 listen on `127.0.0.1` or the private network only.
