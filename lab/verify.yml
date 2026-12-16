@@ -2,7 +2,7 @@
 # Lab scenarios, run by 'make lab-test' after the second deploy:
 #   Immich: an admin uploads photos, Immich dumps its database
 #   nightly-b writes to the backup server and reports to Healthchecks
-#   weekly-c: mount -> backup -> umount, reported
+#   weekly-c from its timer's service: mount -> backup -> umount, reported
 #   disk C pulled: weekly-c fails, writes nothing onto /, and the failure
 #     reaches Healthchecks only (it alone tells a person)
 #   Immich stopped: its check fails on every run, Healthchecks only
@@ -392,8 +392,28 @@
 
     # --- scenario: weekly-c mount -> backup -> umount -------------------------
 
-    - name: Run weekly-c through the orchestrator
-      ansible.builtin.command: "{{ lab_orchestrator }}"
+    # The systemd module without a state only reads the unit.
+    - name: Read the orchestrator timer
+      ansible.builtin.systemd:
+        name: backrest-orchestrator.timer
+      register: lab_orchestrator_timer
+
+    - name: Check the orchestrator timer is enabled and waiting
+      ansible.builtin.assert:
+        that:
+          - lab_orchestrator_timer.status.UnitFileState == 'enabled'
+          - lab_orchestrator_timer.status.ActiveState == 'active'
+        fail_msg: >-
+          backrest-orchestrator.timer is {{ lab_orchestrator_timer.status.UnitFileState }}
+          and {{ lab_orchestrator_timer.status.ActiveState }}, not enabled and active.
+        success_msg: "OK: backrest-orchestrator.timer is enabled and waiting"
+
+    # Through the unit the timer starts, as the schedule would: this also
+    # proves the disk it mounts is visible to Backrest outside the unit.
+    - name: Run weekly-c through the orchestrator service
+      ansible.builtin.systemd:
+        name: backrest-orchestrator.service
+        state: started
       changed_when: true
 
     - name: Read mounted filesystems after weekly-c
@@ -505,6 +525,7 @@
           ansible.builtin.command: losetup -d {{ lab_cold_loop.stdout_lines | first }}
           changed_when: true
 
+        # The script itself, not the service: its output carries the reason.
         - name: Run weekly-c with disk C missing
           ansible.builtin.command: "{{ lab_orchestrator }}"
           register: lab_pulled_run

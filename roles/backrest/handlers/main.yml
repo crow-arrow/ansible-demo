@@ -3,6 +3,10 @@
   ansible.builtin.systemd:
     daemon_reload: true
 
+- name: Reload systemd for the orchestrator
+  ansible.builtin.systemd:
+    daemon_reload: true
+
 - name: Restart backrest
   ansible.builtin.systemd:
     name: backrest

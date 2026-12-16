@@ -114,8 +114,10 @@ backrest_plans:
 backrest_orchestrator_enabled: true
 backrest_orchestrator_plan: weekly-c
 backrest_orchestrator_api_password: "{{ lab_test_password }}"
-# No cron in the lab: lab/verify.yml runs weekly-c by hand.
-backrest_orchestrator_cron_enabled: false
+# The timer is installed and active, but due far in the future: lab/verify.yml
+# starts the service itself, and a run of its own would clash with the tests.
+backrest_orchestrator_timer_enabled: true
+backrest_orchestrator_on_calendar: "2099-01-01 00:00:00"
 
 # --- beszel -------------------------------------------------------------
 # The VM address stands in for the Netbird IP: the agent on "backup"

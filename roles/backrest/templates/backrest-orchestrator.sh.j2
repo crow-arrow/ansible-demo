@@ -5,7 +5,7 @@
 #   2. run the plan via the API     5. umount, with retries
 #      (plan retention runs forget)
 #   3. prune the repository
-# The plan's own schedule stays disabled; system cron wakes this script.
+# The plan's own schedule stays disabled; backrest-orchestrator.timer wakes this script.
 # The result goes to notify-job under the plan id, failures with the reason.
 set -euo pipefail
 
