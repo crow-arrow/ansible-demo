@@ -25,38 +25,64 @@ def latest_snapshot():
     print(snapshots[-1]["id"] if snapshots else "")
 
 
+def snapshot_files(work):
+    """Yields every file of the snapshot from WORK/ls.json ('restic ls --json',
+    one JSON object per line), one at a time: the list is never in memory."""
+    with open(os.path.join(work, "ls.json")) as fh:
+        for line in fh:
+            node = json.loads(line)
+            if node.get("struct_type") == "node" and node.get("type") == "file":
+                yield node
+
+
+def slim(node):
+    """The fields compare needs. restic's nodes carry many more (owner, mode,
+    inode, ...): a picked file keeps only these."""
+    return {"path": node["path"], "size": node.get("size", 0), "mtime": node["mtime"]}
+
+
 def pick(work, sample, dump_dir):
     """Writes into WORK:
     include  one path per line (empty: the whole data path)
     files    the snapshot's metadata of every picked file (JSON)
     dump     path of the newest Immich dump, or nothing
+
+    SAMPLE files are picked at random in one pass over the snapshot, with
+    reservoir sampling: memory holds SAMPLE files, however large the library.
+    SAMPLE 0 picks every file.
     """
-    nodes = []
-    with open(os.path.join(work, "ls.json")) as fh:
-        for line in fh:
-            node = json.loads(line)
-            if node.get("struct_type") == "node" and node.get("type") == "file":
-                nodes.append(node)
-    dumps = sorted(
-        n["path"]
-        for n in nodes
-        if dump_dir and os.path.dirname(n["path"]) == dump_dir and DUMP_RE.match(n["name"])
-    )
-    dump = dumps[-1] if dumps else ""
-    if sample > 0:
-        picked = random.sample(nodes, min(sample, len(nodes)))
-        if dump and dump not in {n["path"] for n in picked}:
-            picked += [n for n in nodes if n["path"] == dump]
-        include = [n["path"] for n in picked]
-    else:
-        picked, include = nodes, []
+    reservoir = []  # the files picked so far
+    seen = 0  # files read so far
+    dump = None  # the newest Immich dump so far
+    for node in snapshot_files(work):
+        seen += 1
+        if (
+            dump_dir
+            and os.path.dirname(node["path"]) == dump_dir
+            and DUMP_RE.match(node["name"])
+            and (dump is None or node["path"] > dump["path"])
+        ):
+            # The names hold the date, so the newest sorts last.
+            dump = slim(node)
+        if sample == 0 or len(reservoir) < sample:
+            reservoir.append(slim(node))
+        else:
+            # Keep this file with chance sample/seen, in place of a random
+            # one: every file read so far then has the same chance to be in.
+            slot = random.randrange(seen)
+            if slot < sample:
+                reservoir[slot] = slim(node)
+    picked = reservoir
+    if sample > 0 and dump and dump["path"] not in {f["path"] for f in picked}:
+        picked.append(dump)
+    include = [f["path"] for f in picked] if sample > 0 else []
     with open(os.path.join(work, "include"), "w") as fh:
         fh.write("".join(p + "\n" for p in include))
     with open(os.path.join(work, "files"), "w") as fh:
-        json.dump([{"path": n["path"], "size": n.get("size", 0), "mtime": n["mtime"]} for n in picked], fh)
+        json.dump(picked, fh)
     with open(os.path.join(work, "dump"), "w") as fh:
-        fh.write(dump)
-    print(f"{len(nodes)} files in the snapshot, {len(picked)} picked")
+        fh.write(dump["path"] if dump else "")
+    print(f"{seen} files in the snapshot, {len(picked)} picked")
 
 
 def sha256(path):
