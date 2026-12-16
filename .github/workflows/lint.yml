@@ -36,8 +36,10 @@ jobs:
           cache: pip
           cache-dependency-path: .github/workflows/lint.yml
 
-      - name: Install ansible-core and ansible-lint
-        run: pip install "ansible-core==2.22.*" "ansible-lint==26.11.*"
+      - name: Install ansible-core, ansible-lint, shellcheck and ruff
+        run: >-
+          pip install "ansible-core==2.22.*" "ansible-lint==26.11.*"
+          "shellcheck-py==0.11.0.1" "ruff==0.17.*"
 
       - name: Install collections
         run: ansible-galaxy collection install -r requirements.yml
@@ -47,6 +49,24 @@ jobs:
           ansible-playbook family-cloud.yml --syntax-check
           ansible-playbook -i lab/inventory.yml lab/prepare.yml --syntax-check
           ansible-playbook -i lab/inventory.yml lab/verify.yml --syntax-check
+          ansible-playbook restore-drill.yml --syntax-check
 
       - name: ansible-lint
         run: ansible-lint
+
+      # The scripts are Jinja templates: shellcheck reads them as the hosts
+      # get them, rendered for the example inventory and for the lab.
+      - name: Render the shell scripts
+        env:
+          LAB_IP: 192.0.2.10
+          LAB_BACKUP_IP: 192.0.2.20
+        run: |
+          ansible-playbook tests/render-scripts.yml -e render_dir="$RUNNER_TEMP/scripts/example"
+          ansible-playbook -i lab/inventory.yml tests/render-scripts.yml -e render_dir="$RUNNER_TEMP/scripts/lab"
+
+      - name: shellcheck
+        run: find "$RUNNER_TEMP/scripts" -name '*.sh' -print0 | xargs -0 shellcheck
+
+      # Settings and exclusions in ruff.toml.
+      - name: ruff
+        run: ruff check --no-cache .

@@ -186,7 +186,9 @@ check_dump() {
   # The entrypoint starts postgres once to initialize and then again for real:
   # wait for the end of the first start before connecting.
   for _ in $(seq 1 90); do
-    if docker logs "$PG" 2>&1 | grep -q 'PostgreSQL init process complete' \
+    # Not a pipe: grep -q stops at the first match, docker logs then dies of
+    # SIGPIPE, and pipefail would turn the match into a failure.
+    if grep -q 'PostgreSQL init process complete' < <(docker logs "$PG" 2>&1) \
         && docker exec "$PG" pg_isready -q -U "$user" -d "$db"; then
       break
     fi
@@ -268,7 +270,9 @@ for i in "${!REPO_IDS[@]}"; do
     exec 9>"$LOCK"
     flock -w 7200 9 || die "${ID}: the cold-storage disk stayed busy for 2 hours"
     if ! mountpoint -q "$MOUNT"; then
-      mount "$MOUNT" && mountpoint -q "$MOUNT" || die "${ID}: failed to mount $MOUNT - is the disk attached?"
+      if ! mount "$MOUNT" || ! mountpoint -q "$MOUNT"; then
+        die "${ID}: failed to mount $MOUNT - is the disk attached?"
+      fi
       MOUNTED=$MOUNT
     fi
   fi
