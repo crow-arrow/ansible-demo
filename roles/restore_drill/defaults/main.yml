@@ -1,7 +1,7 @@
 ---
 # Restore drill: proves that the backups can be restored. Run by
 # restore-drill.yml, for every repository in backrest_repos. What runs on the
-# host: templates/restore-drill.sh.j2.
+# host: templates/restore-drill.sh.j2 and files/restore-drill.py.
 
 # Share of the repository data that 'restic check' reads.
 restore_drill_sample_percent: 5
@@ -25,6 +25,8 @@ restore_drill_lock: "{{ backrest_orchestrator_lock | default('/run/backrest-orch
 restore_drill_timeout: 6h
 
 restore_drill_script: /usr/local/sbin/restore-drill.sh
+# JSON and file work of the script (files/restore-drill.py).
+restore_drill_helper: /usr/local/lib/restore-drill.py
 restore_drill_secrets_dir: /run/restore-drill
 # Where the drill makes its work directory (restored files, the dump), a new
 # one each run with mktemp: a fixed name in a shared directory could be

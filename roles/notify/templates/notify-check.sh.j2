@@ -23,7 +23,7 @@ probe() {
       return 1
     fi
     status=$(netbird status --json 2>/dev/null \
-      | python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("daemonStatus", ""))' 2>/dev/null)
+      | python3 -I /usr/local/lib/notify-check-netbird.py 2>/dev/null)
     if [[ "$status" != "Connected" ]]; then
       echo "the Netbird client is not connected (status: ${status:-unknown})"
       return 1

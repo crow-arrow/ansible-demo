@@ -111,6 +111,17 @@
   when: notify_check_enabled | bool
   tags: [notify]
 
+# Read by notify-check, which runs as notify_check_user: root-owned, readable.
+- name: Install the Netbird status helper of notify-check
+  ansible.builtin.copy:
+    src: notify-check-netbird.py
+    dest: /usr/local/lib/notify-check-netbird.py
+    owner: root
+    group: root
+    mode: "0644"
+  when: notify_check_enabled | bool
+  tags: [notify]
+
 - name: Install the check service
   ansible.builtin.copy:
     dest: /etc/systemd/system/notify-check.service
@@ -204,6 +215,7 @@
     - /etc/systemd/system/notify-check.service
     - /etc/systemd/system/notify-check.timer
     - /usr/local/bin/notify-check
+    - /usr/local/lib/notify-check-netbird.py
   when: not notify_check_enabled | bool
   notify: Reload systemd for the checks
   tags: [notify]

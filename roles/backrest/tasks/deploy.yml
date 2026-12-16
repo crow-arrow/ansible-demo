@@ -377,12 +377,24 @@
   when: backrest_orchestrator_enabled | bool
   tags: [backrest, backrest_orchestrator]
 
+# Root-owned and run with "python3 -I" by the script, which runs as root.
+- name: Install the orchestrator's API helper
+  ansible.builtin.copy:
+    src: backrest-orchestrator-api.py
+    dest: "{{ backrest_orchestrator_helper }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: backrest_orchestrator_enabled | bool
+  tags: [backrest, backrest_orchestrator]
+
 - name: Remove Backrest orchestrator files when disabled
   ansible.builtin.file:
     path: "{{ item }}"
     state: absent
   loop:
     - "{{ backrest_orchestrator_script }}"
+    - "{{ backrest_orchestrator_helper }}"
     - "{{ backrest_orchestrator_env_file }}"
   when: not (backrest_orchestrator_enabled | bool)
   tags: [backrest, backrest_orchestrator]

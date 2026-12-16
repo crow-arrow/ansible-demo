@@ -103,6 +103,8 @@ backrest_orchestrator_enabled: false
 backrest_orchestrator_plan: ""
 backrest_orchestrator_mounts: "{{ backrest_cold_mounts }}"
 backrest_orchestrator_script: /usr/local/sbin/backrest-orchestrator.sh
+# Reads the API's JSON answers for the script (files/backrest-orchestrator-api.py).
+backrest_orchestrator_helper: /usr/local/lib/backrest-orchestrator-api.py
 backrest_orchestrator_env_file: /etc/backrest/orchestrator.env
 backrest_orchestrator_log: /var/log/backrest-orchestrator.log
 # Shared with the restore drill. In /run, where only root writes: in the

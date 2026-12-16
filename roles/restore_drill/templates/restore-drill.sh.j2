@@ -20,6 +20,8 @@ SAMPLE_FILES={{ restore_drill_sample_files | int }}
 DUMP_DIR={{ restore_drill_immich_dump_dir | quote }}
 MIN_ASSETS={{ restore_drill_min_assets | int }}
 NOTIFY={{ restore_drill_notify_command | quote }}
+# JSON and file work: roles/restore_drill/files/restore-drill.py
+HELPER=(python3 -I {{ restore_drill_helper | quote }})
 PG=restore-drill-postgres
 
 REPO_IDS=({% for repo in restore_drill_repo_list %} {{ repo.id | quote }}{% endfor %} )
@@ -89,81 +91,13 @@ unload_env() {
 #   <dir>/files    the snapshot's metadata of every picked file (JSON)
 #   <dir>/dump     path of the newest Immich dump, or nothing
 pick_files() {
-  python3 -I - "$1" "$DATA_PATH" "$SAMPLE_FILES" "$DUMP_DIR" <<'PY'
-import json, os, random, re, sys
-work, data_path, sample, dump_dir = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
-nodes = []
-with open(os.path.join(work, "ls.json")) as fh:
-    for line in fh:
-        node = json.loads(line)
-        if node.get("struct_type") == "node" and node.get("type") == "file":
-            nodes.append(node)
-dump_re = re.compile(r"^immich-db-backup-\d{8}T\d{6}-.*\.sql\.gz$")
-dumps = sorted(n["path"] for n in nodes
-               if dump_dir and os.path.dirname(n["path"]) == dump_dir and dump_re.match(n["name"]))
-dump = dumps[-1] if dumps else ""
-if sample > 0:
-    picked = random.sample(nodes, min(sample, len(nodes)))
-    if dump and dump not in {n["path"] for n in picked}:
-        picked += [n for n in nodes if n["path"] == dump]
-    include = [n["path"] for n in picked]
-else:
-    picked, include = nodes, []
-with open(os.path.join(work, "include"), "w") as fh:
-    fh.write("".join(p + "\n" for p in include))
-with open(os.path.join(work, "files"), "w") as fh:
-    json.dump([{"path": n["path"], "size": n.get("size", 0), "mtime": n["mtime"]} for n in picked], fh)
-with open(os.path.join(work, "dump"), "w") as fh:
-    fh.write(dump)
-print(f"{len(nodes)} files in the snapshot, {len(picked)} picked")
-PY
+  "${HELPER[@]}" pick "$1" "$SAMPLE_FILES" "$DUMP_DIR"
 }
 
 # Compares every restored file with its original on the data disk. An
 # original that changed or disappeared since the snapshot is skipped.
 compare_files() {
-  python3 -I - "$1" <<'PY'
-import datetime, hashlib, json, os, re, sys
-work = sys.argv[1]
-def sha256(path):
-    digest = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for block in iter(lambda: fh.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
-def seconds(stamp):
-    # restic writes nanoseconds; Python parses up to microseconds.
-    stamp = re.sub(r"(\.\d{6})\d+", r"\1", stamp).replace("Z", "+00:00")
-    return int(datetime.datetime.fromisoformat(stamp).timestamp())
-compared = skipped = 0
-bad = []
-for item in json.load(open(os.path.join(work, "files"))):
-    restored = os.path.join(work, "restore") + item["path"]
-    if not os.path.isfile(restored):
-        bad.append(item["path"] + " (not restored)")
-        continue
-    if os.path.getsize(restored) != item["size"]:
-        bad.append(item["path"] + " (restored size differs from the snapshot)")
-        continue
-    try:
-        stat = os.stat(item["path"])
-    except FileNotFoundError:
-        skipped += 1
-        continue
-    if stat.st_size != item["size"] or int(stat.st_mtime) != seconds(item["mtime"]):
-        skipped += 1
-        continue
-    compared += 1
-    if sha256(restored) != sha256(item["path"]):
-        bad.append(item["path"] + " (content differs from the original)")
-print(f"{compared} compared with the original, {skipped} skipped (changed since the snapshot)")
-for line in bad[:20]:
-    print("ERROR: " + line, file=sys.stderr)
-if bad:
-    sys.exit(f"{len(bad)} file(s) failed the comparison")
-if compared == 0:
-    sys.exit("no restored file could be compared with an original")
-PY
+  "${HELPER[@]}" compare "$1"
 }
 
 # Loads the dump into a postgres of the Immich image, without network, and
@@ -217,7 +151,7 @@ drill_repo() {
     || die "${ID}: reading ${SAMPLE_PERCENT}% of the data failed"
 
   snapshot=$(restic -r "$URI" --no-cache snapshots --json --latest 1 --path "$DATA_PATH" \
-    | python3 -I -c 'import json, sys; s = json.load(sys.stdin); print(s[-1]["id"] if s else "")') \
+    | "${HELPER[@]}" latest-snapshot) \
     || die "${ID}: cannot list the snapshots"
   [[ -n "$snapshot" ]] || die "${ID}: no snapshot of ${DATA_PATH}"
 

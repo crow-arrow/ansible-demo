@@ -24,6 +24,8 @@ READY_TIMEOUT={{ backrest_orchestrator_ready_timeout_sec | int }}
 STEP_TIMEOUT={{ backrest_orchestrator_api_timeout_sec | int }}
 AUTH_DISABLED={{ backrest_auth_disabled | bool | lower }}
 NOTIFY={{ backrest_notify_command | quote }}
+# Reads the JSON answers of the API: roles/backrest/files/backrest-orchestrator-api.py
+API_JSON=(python3 -I {{ backrest_orchestrator_helper | quote }})
 
 MOUNTS=(
 {% for mount in backrest_orchestrator_mounts %}
@@ -150,11 +152,7 @@ wait_for_api() {
 
 # op_statuses <selector json>: prints one status per matching operation.
 op_statuses() {
-  api GetOperations "$1" | python3 -c '
-import json, sys
-for op in json.load(sys.stdin).get("operations", []):
-    print(op.get("status", "STATUS_UNKNOWN"))
-'
+  api GetOperations "$1" | "${API_JSON[@]}" statuses
 }
 
 # Waits until no operation of the plan is pending or running. The backup call
@@ -173,10 +171,8 @@ wait_plan_idle() {
 # repo_task <TASK_PRUNE|TASK_CHECK>: schedules the task and waits for its result.
 repo_task() {
   local task=$1 id status deadline
-  id=$(api DoRepoTask "{\"repoId\":\"${REPO}\",\"task\":\"${task}\"}" | python3 -c '
-import json, sys
-print(json.load(sys.stdin).get("operationId", "0"))
-') || die "cannot schedule ${task} on ${REPO}"
+  id=$(api DoRepoTask "{\"repoId\":\"${REPO}\",\"task\":\"${task}\"}" | "${API_JSON[@]}" operation-id) \
+    || die "cannot schedule ${task} on ${REPO}"
   [[ "$id" != "0" ]] || return 0
   deadline=$((SECONDS + STEP_TIMEOUT))
   while (( SECONDS < deadline )); do
