@@ -1,0 +1,155 @@
+# Restore notes
+
+Background for [RESTORE.md](../RESTORE.md): the RTO and RPO formulas, the reasons for
+the steps, what a restore does not bring back, and the lab log. The terms are defined in
+[GLOSSARY.md](../GLOSSARY.md).
+
+## RTO and RPO
+
+### Formulas
+
+RPO:
+
+| Scenario | RPO |
+|---|---|
+| Some photos are deleted | `I_B + G_B`: the photo is in a snapshot if it was on the host for one night |
+| The data disk fails | `I_B + G_B` |
+| The family cloud host is lost | `I_B + G_B` |
+| The family cloud host is compromised | The age of the selected snapshot, at least `I_B + G_B` |
+| The backup server is lost | No data loss. Only `cold-c` is a copy until the first `nightly-b`: `I_C + G_C` |
+| The cold disk fails | No data loss. Only `remote-b` is a copy until the next orchestrator run |
+
+RTO:
+
+| Scenario | RTO |
+|---|---|
+| Some photos are deleted | `T_1 + v / R_B` |
+| The data disk fails | `T_2 + V / R_C + dV / R_B`. Without the cold disk: `T_2 + V / R_B` |
+| The family cloud host is lost | `T_3 + V / R_B`. With the cold disk: `T_3 + V / R_C + dV / R_B` |
+| The family cloud host is compromised | `T_4 + V / R_B` |
+| The backup server is lost | Immich keeps working. A new `remote-b` after `T_5 + V / U_B` |
+| The cold disk fails | Immich keeps working. A new `cold-c` after `T_6 + V / W_C` |
+
+### Parameters
+
+The values are from the lab only: two VMs on one computer, loop files as disks. They are
+preliminary: scenario 2 changes after item 16b. The values of your hosts are in
+`inventories/prod/restore-log.md`.
+
+| Symbol | Meaning | Lab value | Source |
+|---|---|---|---|
+| `I_B` | Interval of `nightly-b` | 24 h | `backrest_plans` |
+| `G_B` | Grace of `nightly-b` in Healthchecks | 2 h | [README](../README.md#healthchecks-setup-manual) |
+| `I_C` | Interval of `weekly-c` | 7 days | `backrest_orchestrator_on_calendar` |
+| `G_C` | Grace of `weekly-c` in Healthchecks | 4 h | [README](../README.md#healthchecks-setup-manual) |
+| `V` | Size of the data disk contents | 560 MiB | `du -sh /mnt/data` |
+| `v` | Size of the deleted photos | not measured | |
+| `dV` | Data changed since the latest `cold-c` snapshot: up to one week of uploads | not measured | |
+| `R_B` | Restore rate of `remote-b` | 560 MiB in 2 s, not representative | full restore, restore drill |
+| `R_C` | Restore rate of `cold-c` | 549 MiB in 2 s, not representative | restore drill |
+| `U_B` | Upload rate to the backup server, with `--limit-upload` | 560 MiB in 8 s, no limit in the lab | first `nightly-b` |
+| `W_C` | Backup rate to the cold disk | 560 MiB in 15 s | first orchestrator run |
+| `T_1` ... `T_6` | Fixed restore time of scenarios 1 to 6 | see the [lab log](#lab-log) | lab run of the scenario |
+
+## Explanations
+
+- **Formulas, not numbers.** The fixed restore time does not change when the library grows.
+  The data part does. The lab measures the fixed restore time. The restore drill and the
+  full restore on the real hosts measure the restore rate.
+- **RPO includes the alert.** A failed `nightly-b` does not lose data at once. The RPO
+  grows every day until the alert comes. So the RPO is the interval of the plan plus the
+  grace in Healthchecks.
+- **Cold disk first, then `remote-b`.** The cold disk is local and fast, but its snapshot
+  can be one week old. `remote-b` is one night old, but it comes over the network. restic
+  restores only the changed files on top. So only one week of uploads crosses the network.
+- **The database of the snapshot is the default.** The photos and the dump in one snapshot
+  are from the same night. The Immich app is expected to upload again each photo that the
+  server does not have. The lab verifies the server side: after the load, the server
+  reports a later photo as missing. The lab does not verify the app.
+- **The risk of the live database.** The live database knows photos that the restored disk
+  does not have. The Immich app does not upload them again: the server reports them as
+  present (verified in the lab). You must find them and upload them by hand.
+- **Not every photo comes back.** The Immich app uploads again only photos that are still on
+  the phone. Photos deleted from the phone after the upload, and photos uploaded in the web
+  UI, are lost after the RPO with both databases.
+- **The cold disk is suspect after a compromise.** `remote-b` is append-only: the host
+  cannot delete its snapshots. The host mounts the cold disk every week and has its
+  password. An attacker on the host can change it.
+- **The overlay address can change.** A rebuilt host is a new peer. Netbird can give it a
+  new address. rest-server, Immich and the hub listen on the address. The playbook reads
+  it, so it must run on both hosts.
+- **An immutable mountpoint for the data disk.** The line in `/etc/fstab` has `nofail`,
+  so the host starts without the disk. Immich restarts by itself. On an empty mountpoint it
+  would write to the system disk. `chattr +i` makes this write fail, as for the cold disk.
+- **The owner of a new `cold-c`.** Backrest runs as the user `backup`. A repository made by
+  root cannot get a lock, and the orchestrator run fails. The playbook does not change the
+  owner, because the cold disk is not mounted during a deploy.
+- **The thumbnail job after a load.** A dump made just after an upload can lack the
+  thumbnails of the newest photos. The original files are complete. The thumbnail job
+  makes the missing thumbnails again.
+- **Deleted photos are found by a comparison, not by a name.** A family member remembers a
+  holiday or an album, not `IMG_0001.jpg`. Immich stores each original under a generated
+  name, such as `upload/<user>/2c/3c/<uuid>.jpg`, and only the database links the file to
+  its owner, date and albums. The dump in the snapshot is loaded into a temporary database
+  and compared with the live database: a photo in the snapshot that the live database does
+  not have is deleted. Names that repeat on many phones do not matter. A photo uploaded
+  after the dump of that night is in the snapshot, but not in its dump: the snapshot of the
+  next night has both.
+- **Photos that were in the trash.** Immich empties the trash by itself after 30 days.
+  The last snapshot before a photo disappeared then has the photo in the trash, with a
+  value in `deletedAt`. The comparison includes these photos and shows the date when each
+  went to the trash: a photo deleted on purpose long ago is easy to tell apart.
+- **The upload goes to the account of the owner.** The web UI uploads only to the account
+  of the user who is logged in. An API key of the owner with only `asset.upload` can add
+  photos, but cannot read them (HTTP 403). After the owner deletes the key, it gets
+  HTTP 401.
+- **A deleted album keeps its photos.** Immich deletes only the album; the photos stay in
+  the timeline. The comparison of the albums finds the album, and the admin makes it again
+  with the same photos.
+- **The temporary database.** It uses the pinned postgres image of Immich, has no network
+  and is removed with its volume (`docker rm -v`), as in the restore drill.
+- **The date of a restored photo.** Immich reads the date from the file (EXIF). A photo
+  without a date in the file gets the date of the upload.
+- **The restic versions.** `restic` of apt (0.16) restores a snapshot and makes a
+  repository. `--overwrite` and `--delete` need 0.17 or later: the restic of Backrest.
+
+## What is lost
+
+The backups hold only the data disk. A rebuild makes all other files again from the
+playbook. These items are lost:
+
+- The history of the hub: the metrics of both hosts.
+- The log of Backrest: the history of the plan runs. The snapshots stay.
+- The peer of the host in Netbird and maybe its overlay address.
+- The machine learning model cache of Immich. Immich downloads it again.
+- The live database, when the family cloud host is lost: the dump replaces it.
+
+## Not verified in the lab yet
+
+- The Immich app itself. The lab checks only the answer of the server.
+- The name of the thumbnail job in the Immich admin UI. The lab started the job with the API.
+- The Netbird steps: the lab has no overlay.
+- The browser steps of scenario 1: the Immich trash, the upload in the web UI and the
+  albums. The lab did these steps with the Immich API.
+- The Immich CLI in step 18 of scenario 1. The lab uploaded with the same API and an
+  upload-only API key of the owner, with `curl`.
+- In scenario 4: the Netbird steps, a restore from a snapshot ID in place of `latest`, and
+  the rotation of the secrets other than the `remote-b` key, the rest-server login and
+  the Immich user passwords.
+- Real disks. The lab uses loop files, which have no name in `/dev/disk/by-id/`.
+
+## Lab log
+
+Preliminary values: the time of the commands, without the time to read and type them.
+
+| Date | Scenario | Data volume | Fixed restore time | Restore time | Result |
+|---|---|---|---|---|---|
+| 2026-12-19 | 2. The data disk fails | 560 MiB | about 1 min | `cold-c` 2 s, then `remote-b` 1 s | Pass |
+| 2026-12-19 | 6. The cold disk fails | 560 MiB | about 1.5 min | orchestrator run 15 s | Pass after a fix: owner of the repository |
+| 2026-12-19 | 5. The backup server is lost | 560 MiB | about 2.5 min | first `nightly-b` 8 s | Pass |
+| 2026-12-19 | 3. The family cloud host is lost | 560 MiB | about 4 min | `remote-b` 2 s | Pass after fixes: hub user settings, thumbnail job |
+| 2026-12-19 | 6. The cold disk fails: the `trap` of step 4 | test disk, 512 MiB | - | - | Pass. Shell closed before `umount`: by `exit`, the `trap` unmounts the disk; by SIGHUP on a busy disk, `umount` and `rmdir` fail, the disk stays mounted. The password file is removed in both cases. `rm -rf --one-file-system` does not cross into a disk mounted inside the work directory. The repository is intact after each case. |
+| 2026-12-19 | 1. Some photos are deleted | 1 photo | under 1 min | path from the dump, `restic dump` 1 s | Pass. Deleted and trash emptied with the API; the restored file is identical (sha256); upload with the API, the photo is in the timeline with a thumbnail; `scp` as `admin` works. The browser steps are verified with the API only. Finding: the Backrest UI cannot find a photo by name, the steps now use the dump. |
+| 2026-12-19 | 1. Some photos are deleted: comparison with the live database | 2 photos, 1 album | under 1 min | find and restore 15 s | Pass. Two photos of the album `Lab vacation` deleted with the trash emptied, and the album `Lab party` deleted: the comparison listed exactly the two photos with owner, date and album, and the album with its photo, which Immich kept. The restored photos uploaded with the API are in Immich again. No volume left. |
+| 2026-12-19 | 1. Some photos are deleted: photo in the trash at the time of the snapshot, second user | 1 photo | under 1 min | - | Pass after a fix. The photo of a second user went to the trash before the snapshot, then the trash was emptied: the old query (`deletedAt IS NULL`) listed nothing, the new one lists the photo with its owner and trash date. The restored file is identical. Upload with an upload-only API key of the owner: the photo belongs to the owner; the key cannot read assets (HTTP 403) and is refused after its deletion (HTTP 401). |
+| 2026-12-19 | 4. The family cloud host is compromised | - | about 1 min plus scenario 3 | - | Pass for the key rotation: `restic key add`, then `key remove` of the old key (12 s); the old password is refused. Playbook with new test passwords for `remote-b` and the rest-server login: the old login gets HTTP 401, `nightly-b`, the server repository check and the restore drill pass. Immich user password reset with the admin API: the old password gets HTTP 401. The lab then returned to the test passwords. Netbird steps not verified. |

@@ -23,7 +23,31 @@
     headers:
       Authorization: "{{ beszel_notify_user.json.token }}"
   register: beszel_notify_settings
-  failed_when: beszel_notify_settings.json['items'] | default([]) | length != 1
+  failed_when: beszel_notify_settings.json['items'] | default([]) | length > 1
+  no_log: true
+
+- name: Create the user's notification settings on a new hub
+  ansible.builtin.uri:
+    url: "{{ beszel_api_url }}/api/collections/user_settings/records"
+    method: POST
+    body_format: json
+    body:
+      user: "{{ beszel_notify_user.json.record.id }}"
+      settings: "{{ beszel_alert_targets }}"
+    headers:
+      Authorization: "{{ beszel_notify_user.json.token }}"
+  when: beszel_notify_settings.json['items'] | default([]) | length == 0
+  changed_when: true
+  no_log: true
+
+- name: Read the notification settings the new hub stored
+  ansible.builtin.uri:
+    url: "{{ beszel_api_url }}/api/collections/user_settings/records"
+    headers:
+      Authorization: "{{ beszel_notify_user.json.token }}"
+  register: beszel_notify_settings_new
+  when: beszel_notify_settings.json['items'] | default([]) | length == 0
+  failed_when: beszel_notify_settings_new.json['items'] | default([]) | length != 1
   no_log: true
 
 - name: Write where alerts go
@@ -41,4 +65,5 @@
   changed_when: true
   no_log: true
   vars:
-    beszel_notify_record: "{{ beszel_notify_settings.json['items'] | first }}"
+    beszel_notify_record: >-
+      {{ ((beszel_notify_settings_new if beszel_notify_settings_new is not skipped else beszel_notify_settings).json['items']) | first }}
