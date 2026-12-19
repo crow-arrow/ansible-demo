@@ -49,8 +49,7 @@ preliminary: scenario 2 changes after item 16b. The values of your hosts are in
 | `R_C` | Restore rate of `cold-c` | 549 MiB in 2 s, not representative | restore drill |
 | `U_B` | Upload rate to the backup server, with `--limit-upload` | 560 MiB in 8 s, no limit in the lab | first `nightly-b` |
 | `W_C` | Backup rate to the cold disk | 560 MiB in 15 s | first orchestrator run |
-| `T_2`, `T_3`, `T_5`, `T_6` | Fixed restore time of scenarios 2, 3, 5 and 6 | see the [lab log](#lab-log) | lab run of the scenario |
-| `T_1`, `T_4` | Fixed restore time of scenarios 1 and 4 | not measured | |
+| `T_1` ... `T_6` | Fixed restore time of scenarios 1 to 6 | see the [lab log](#lab-log) | lab run of the scenario |
 
 ## Explanations
 
@@ -88,6 +87,29 @@ preliminary: scenario 2 changes after item 16b. The values of your hosts are in
 - **The thumbnail job after a load.** A dump made just after an upload can lack the
   thumbnails of the newest photos. The original files are complete. The thumbnail job
   makes the missing thumbnails again.
+- **Deleted photos are found by a comparison, not by a name.** A family member remembers a
+  holiday or an album, not `IMG_0001.jpg`. Immich stores each original under a generated
+  name, such as `upload/<user>/2c/3c/<uuid>.jpg`, and only the database links the file to
+  its owner, date and albums. The dump in the snapshot is loaded into a temporary database
+  and compared with the live database: a photo in the snapshot that the live database does
+  not have is deleted. Names that repeat on many phones do not matter. A photo uploaded
+  after the dump of that night is in the snapshot, but not in its dump: the snapshot of the
+  next night has both.
+- **Photos that were in the trash.** Immich empties the trash by itself after 30 days.
+  The last snapshot before a photo disappeared then has the photo in the trash, with a
+  value in `deletedAt`. The comparison includes these photos and shows the date when each
+  went to the trash: a photo deleted on purpose long ago is easy to tell apart.
+- **The upload goes to the account of the owner.** The web UI uploads only to the account
+  of the user who is logged in. An API key of the owner with only `asset.upload` can add
+  photos, but cannot read them (HTTP 403). After the owner deletes the key, it gets
+  HTTP 401.
+- **A deleted album keeps its photos.** Immich deletes only the album; the photos stay in
+  the timeline. The comparison of the albums finds the album, and the admin makes it again
+  with the same photos.
+- **The temporary database.** It uses the pinned postgres image of Immich, has no network
+  and is removed with its volume (`docker rm -v`), as in the restore drill.
+- **The date of a restored photo.** Immich reads the date from the file (EXIF). A photo
+  without a date in the file gets the date of the upload.
 - **The restic versions.** `restic` of apt (0.16) restores a snapshot and makes a
   repository. `--overwrite` and `--delete` need 0.17 or later: the restic of Backrest.
 
@@ -107,8 +129,13 @@ playbook. These items are lost:
 - The Immich app itself. The lab checks only the answer of the server.
 - The name of the thumbnail job in the Immich admin UI. The lab started the job with the API.
 - The Netbird steps: the lab has no overlay.
-- Scenarios 1 and 4. Scenario 4 uses the steps of scenario 3; the rotation of the secrets
-  and of the `remote-b` key did not run.
+- The browser steps of scenario 1: the Immich trash, the upload in the web UI and the
+  albums. The lab did these steps with the Immich API.
+- The Immich CLI in step 18 of scenario 1. The lab uploaded with the same API and an
+  upload-only API key of the owner, with `curl`.
+- In scenario 4: the Netbird steps, a restore from a snapshot ID in place of `latest`, and
+  the rotation of the secrets other than the `remote-b` key, the rest-server login and
+  the Immich user passwords.
 - Real disks. The lab uses loop files, which have no name in `/dev/disk/by-id/`.
 
 ## Lab log
@@ -121,3 +148,8 @@ Preliminary values: the time of the commands, without the time to read and type 
 | 2026-12-19 | 6. The cold disk fails | 560 MiB | about 1.5 min | orchestrator run 15 s | Pass after a fix: owner of the repository |
 | 2026-12-19 | 5. The backup server is lost | 560 MiB | about 2.5 min | first `nightly-b` 8 s | Pass |
 | 2026-12-19 | 3. The family cloud host is lost | 560 MiB | about 4 min | `remote-b` 2 s | Pass after fixes: hub user settings, thumbnail job |
+| 2026-12-19 | 6. The cold disk fails: the `trap` of step 4 | test disk, 512 MiB | - | - | Pass. Shell closed before `umount`: by `exit`, the `trap` unmounts the disk; by SIGHUP on a busy disk, `umount` and `rmdir` fail, the disk stays mounted. The password file is removed in both cases. `rm -rf --one-file-system` does not cross into a disk mounted inside the work directory. The repository is intact after each case. |
+| 2026-12-19 | 1. Some photos are deleted | 1 photo | under 1 min | path from the dump, `restic dump` 1 s | Pass. Deleted and trash emptied with the API; the restored file is identical (sha256); upload with the API, the photo is in the timeline with a thumbnail; `scp` as `admin` works. The browser steps are verified with the API only. Finding: the Backrest UI cannot find a photo by name, the steps now use the dump. |
+| 2026-12-19 | 1. Some photos are deleted: comparison with the live database | 2 photos, 1 album | under 1 min | find and restore 15 s | Pass. Two photos of the album `Lab vacation` deleted with the trash emptied, and the album `Lab party` deleted: the comparison listed exactly the two photos with owner, date and album, and the album with its photo, which Immich kept. The restored photos uploaded with the API are in Immich again. No volume left. |
+| 2026-12-19 | 1. Some photos are deleted: photo in the trash at the time of the snapshot, second user | 1 photo | under 1 min | - | Pass after a fix. The photo of a second user went to the trash before the snapshot, then the trash was emptied: the old query (`deletedAt IS NULL`) listed nothing, the new one lists the photo with its owner and trash date. The restored file is identical. Upload with an upload-only API key of the owner: the photo belongs to the owner; the key cannot read assets (HTTP 403) and is refused after its deletion (HTTP 401). |
+| 2026-12-19 | 4. The family cloud host is compromised | - | about 1 min plus scenario 3 | - | Pass for the key rotation: `restic key add`, then `key remove` of the old key (12 s); the old password is refused. Playbook with new test passwords for `remote-b` and the rest-server login: the old login gets HTTP 401, `nightly-b`, the server repository check and the restore drill pass. Immich user password reset with the admin API: the old password gets HTTP 401. The lab then returned to the test passwords. Netbird steps not verified. |

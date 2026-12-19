@@ -263,57 +263,153 @@ not change `immich_version` before the end of the restore.
 
 ## 1. Some photos are deleted
 
-1. Ask the family member for the date of the deletion and for the photos.
+Lab run: 2026-12-19, see the [lab log](docs/restore-notes.md#lab-log).
+
+1. Ask the family member what is missing: the dates, the albums, and when the photos
+   disappeared.
 2. In the Immich web UI, open the trash.
 3. If the photos are in the trash, restore them there. Verify: they are in the timeline.
    Stop here.
-4. On the family cloud host, make a temporary directory for the restore:
+4. On the family cloud host, open `remote-b` with [P1](#p1-open-a-repository).
+5. Select the last snapshot before the photos disappeared. Write down its ID.
+6. Make a temporary directory for the restore:
 
    ```bash
-   sudo mktemp -d /var/tmp/restore-photos.XXXXXX
+   dir=$(mktemp -d /var/tmp/restore-photos.XXXXXX)
+   echo "$dir"
    ```
 
    Do not use a directory on the data disk.
-5. Give the directory to the Backrest user:
+7. Find the newest database dump in the snapshot:
 
    ```bash
-   sudo chown backup:backup /var/tmp/restore-photos.<suffix>
+   dump=$("$RESTIC" ls <snapshot ID> /mnt/data/immich/backups | grep '\.sql\.gz$' | sort | tail -n 1)
+   echo "$dump"
    ```
 
-6. Open the Backrest admin UI through an SSH tunnel:
+8. Start a temporary database with this dump:
 
    ```bash
-   ssh -L 9898:127.0.0.1:9898 admin@<family-cloud>
+   image=$(docker inspect --format '{{.Config.Image}}' immich_postgres)
+   docker run -d --name restore-photos-db --network none -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_USER=postgres -e POSTGRES_DB=immich "$image"
+   until docker logs restore-photos-db 2>&1 | grep -q 'PostgreSQL init process complete' && docker exec restore-photos-db pg_isready -q -U postgres -d immich; do sleep 2; done
+   "$RESTIC" dump <snapshot ID> "$dump" | gunzip | docker exec -i restore-photos-db psql -q -U postgres -d immich -v ON_ERROR_STOP=1 --single-transaction >/dev/null
    ```
 
-   Then open `http://127.0.0.1:9898`.
-7. In the repository `remote-b`, select the last snapshot before the deletion.
-8. Find the photos in `/mnt/data/immich`.
-9. Restore them to the directory from step 4.
-10. Give the directory to the admin:
+9. Copy the IDs of the photos and albums of the live database into it:
+
+   ```bash
+   {
+     echo 'CREATE TABLE live_asset (id uuid); CREATE TABLE live_album (id uuid);'
+     echo 'COPY live_asset FROM STDIN;'
+     docker exec immich_postgres psql -tA -U postgres -d immich -c 'SELECT id FROM asset'
+     echo '\.'
+     echo 'COPY live_album FROM STDIN;'
+     docker exec immich_postgres psql -tA -U postgres -d immich -c 'SELECT id FROM album WHERE "deletedAt" IS NULL'
+     echo '\.'
+   } | docker exec -i restore-photos-db psql -q -U postgres -d immich -v ON_ERROR_STOP=1
+   ```
+
+10. List the photos that are in the snapshot, but not in the live database:
 
     ```bash
-    sudo chown -R admin:admin /var/tmp/restore-photos.<suffix>
+    docker exec -i restore-photos-db psql -tA -F "$(printf '\t')" -U postgres -d immich > "$dir/deleted-photos.tsv" <<'SQL'
+    SELECT u.email, a."fileCreatedAt"::date, a."originalFileName", a."originalPath",
+           coalesce(string_agg(DISTINCT al."albumName", ', '), ''),
+           coalesce(a."deletedAt"::date::text, '')
+    FROM asset a
+    JOIN "user" u ON u.id = a."ownerId"
+    LEFT JOIN album_asset aa ON aa."assetId" = a.id
+    LEFT JOIN album al ON al.id = aa."albumId"
+    WHERE a.id NOT IN (SELECT id FROM live_asset)
+    GROUP BY u.email, a.id
+    ORDER BY 1, 2;
+    SQL
+    cut -f1-3,5,6 "$dir/deleted-photos.tsv"
     ```
 
-11. Copy the photos to your computer:
+    Each line shows the owner, the date, the name and the albums of one photo. The last
+    value is the date when the photo went to the trash. It is empty if the photo was not
+    in the trash at the time of the snapshot.
+11. List the albums that are in the snapshot, but not in the live database:
+
+    ```bash
+    docker exec -i restore-photos-db psql -tA -F "$(printf '\t')" -U postgres -d immich > "$dir/deleted-albums.tsv" <<'SQL'
+    SELECT al."albumName", a."originalFileName", a."fileCreatedAt"::date
+    FROM album al
+    JOIN album_asset aa ON aa."albumId" = al.id
+    JOIN asset a ON a.id = aa."assetId"
+    WHERE al."deletedAt" IS NULL AND al.id NOT IN (SELECT id FROM live_album)
+    ORDER BY 1, 3;
+    SQL
+    cat "$dir/deleted-albums.tsv"
+    ```
+
+12. Remove the temporary database:
+
+    ```bash
+    docker rm -f -v restore-photos-db
+    ```
+
+13. Verify: the lists show what the family member misses. If the lists are empty, go to
+    step 5 and select an older snapshot.
+14. In `$dir/deleted-photos.tsv`, delete the lines of the photos that the family member
+    does not want back.
+15. Restore the photos, with one directory for each owner:
+
+    ```bash
+    while IFS=$'\t' read -r email day name path albums trashed; do
+      mkdir -p "$dir/$email"
+      out="$dir/$email/$name"
+      n=1
+      while [[ -e "$out" ]]; do n=$((n + 1)); out="$dir/$email/$n-$name"; done
+      "$RESTIC" dump <snapshot ID> "/mnt/data/immich${path#/data}" > "$out"
+    done < "$dir/deleted-photos.tsv"
+    ```
+
+16. Give the directory to the admin:
+
+    ```bash
+    chown -R admin:admin "$dir"
+    ```
+
+17. Copy the directory to your computer:
 
     ```bash
     scp -r admin@<family-cloud>:/var/tmp/restore-photos.<suffix> .
     ```
 
-12. Upload the photos in the Immich web UI, in the account of the family member.
-13. Verify: the photos are in the timeline.
-14. Add the photos to their albums again.
-15. Delete the temporary directory on the host:
+18. Upload the photos of each directory to the account of its owner. The admin cannot
+    upload to the account of another user in the web UI. Do one of these:
+    - Give the directory to the owner. The owner uploads the photos in the Immich web UI.
+    - Ask the owner to make an API key with only the permission `asset.upload`, in the
+      Immich web UI under Account Settings, API Keys. On your computer, upload with the
+      Immich CLI:
+
+      ```bash
+      read -rs -p 'API key: ' IMMICH_API_KEY
+      export IMMICH_API_KEY IMMICH_INSTANCE_URL=http://<family-cloud-address>:2283/api
+      npx @immich/cli upload --recursive restore-photos.<suffix>/<email of the owner>
+      unset IMMICH_API_KEY
+      ```
+
+      Then ask the owner to delete the API key.
+19. Verify: the photos are in the timeline.
+20. Add the photos to their albums again. The albums are in the last column of
+    `deleted-photos.tsv`.
+21. For each album in `deleted-albums.tsv`, make a new album with the same name. Add the
+    photos of the list. These photos are still in Immich.
+22. Delete the temporary directory on the host:
 
     ```bash
-    sudo rm -rf -- /var/tmp/restore-photos.<suffix>
+    rm -rf --one-file-system -- "$dir"
     ```
 
-16. Delete the copy on your computer.
+23. Delete the copy on your computer.
 
 ## 2. The data disk fails
+
+Lab run: 2026-12-19, see the [lab log](docs/restore-notes.md#lab-log).
 
 1. Stop Backrest, the orchestrator timer and Immich:
 
@@ -383,6 +479,8 @@ not change `immich_version` before the end of the restore.
 
 ## 3. The family cloud host is lost
 
+Lab run: 2026-12-19, see the [lab log](docs/restore-notes.md#lab-log).
+
 1. If the host is compromised, do [scenario 4](#4-the-family-cloud-host-is-compromised).
 2. Do [P4](#p4-connect-to-a-rebuilt-host) for the family cloud host.
 3. Install the data disk: the old one if it works, or a new one. For a new disk, do
@@ -439,6 +537,8 @@ not change `immich_version` before the end of the restore.
 
 ## 4. The family cloud host is compromised
 
+Lab run: 2026-12-19, see the [lab log](docs/restore-notes.md#lab-log).
+
 1. Disconnect the host from the network. Do not log in to it.
 2. In the Netbird dashboard, delete the peer of the host.
 3. Revoke the setup key in the Netbird dashboard.
@@ -458,7 +558,7 @@ not change `immich_version` before the end of the restore.
    ```bash
    sudo -u restic bash
    work=$(mktemp -d)
-   trap 'rm -rf -- "$work"' EXIT
+   trap 'rm -rf --one-file-system -- "$work"' EXIT
    read -rs -p 'New remote-b password: ' pw; printf '%s\n' "$pw" > "$work/new"; unset pw
    export RESTIC_REPOSITORY=/mnt/backup-b/restic/family-cloud
    export RESTIC_PASSWORD_FILE=/etc/backup-server/family-cloud.pass
@@ -498,6 +598,8 @@ not change `immich_version` before the end of the restore.
     password. The restored database has the old password hashes.
 
 ## 5. The backup server is lost
+
+Lab run: 2026-12-19, see the [lab log](docs/restore-notes.md#lab-log).
 
 1. Attach the cold disk to the family cloud host.
 2. Start an orchestrator run:
@@ -547,7 +649,7 @@ not change `immich_version` before the end of the restore.
 
     ```bash
     work=$(mktemp -d)
-    trap 'rm -rf -- "$work"' EXIT
+    trap 'rm -rf --one-file-system -- "$work"' EXIT
     echo test > "$work/append-only-test"
     "$RESTIC" backup --tag append-only-test "$work/append-only-test"
     ```
@@ -571,6 +673,8 @@ not change `immich_version` before the end of the restore.
 
 ## 6. The cold disk fails
 
+Lab run: 2026-12-19, see the [lab log](docs/restore-notes.md#lab-log).
+
 1. Attach the new cold disk to the family cloud host.
 2. Find the new disk and make a file system on it. Do steps 3 to 6 of
    [scenario 2](#2-the-data-disk-fails).
@@ -582,7 +686,7 @@ not change `immich_version` before the end of the restore.
    apt-get install -y restic
    work=$(mktemp -d)
    disk=$(mktemp -d)
-   trap 'umount "$disk" 2>/dev/null; rmdir "$disk"; rm -rf -- "$work"' EXIT
+   trap 'umount "$disk" 2>/dev/null; rmdir "$disk"; rm -rf --one-file-system -- "$work"' EXIT
    mount /dev/disk/by-id/<disk-id> "$disk"
    read -rs -p 'cold-c password: ' pw; printf '%s\n' "$pw" > "$work/pass"; unset pw
    restic init --repo "$disk/restic" --password-file "$work/pass"
@@ -667,8 +771,10 @@ Use these steps when Ansible or the family cloud host does not work. You need re
    ```bash
    work=$(mktemp -d)
    disk=$(mktemp -d)
-   trap 'sudo umount "$disk" 2>/dev/null; rmdir "$disk"; rm -rf -- "$work"' EXIT
+   trap 'sudo umount "$disk" 2>/dev/null; rmdir "$disk"; rm -rf --one-file-system -- "$work"' EXIT
    ```
+
+   On macOS, remove `--one-file-system`: the `rm` of macOS does not have this option.
 
 2. For `remote-b`, from a peer of the admin:
 

@@ -61,7 +61,7 @@ cleanup() {
   local status=$?
   trap '' TERM INT HUP
   docker rm -f -v "$PG" >/dev/null 2>&1 || true
-  [[ -z "$WORK" ]] || rm -rf -- "$WORK"
+  [[ -z "$WORK" ]] || rm -rf --one-file-system -- "$WORK"
   release_disks || status=1
   if [[ "$status" -eq 0 ]]; then
     notify success
@@ -164,7 +164,7 @@ drill_repo() {
     log "${ID}: load the Immich database dump"
     check_dump "$dir/restore$dump"
   fi
-  rm -rf "$dir"
+  rm -rf --one-file-system -- "$dir"
 }
 
 if [[ "${1:-}" == "--after-backup" ]]; then
