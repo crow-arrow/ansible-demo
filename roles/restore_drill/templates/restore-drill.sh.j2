@@ -193,10 +193,10 @@ for i in "${!REPO_IDS[@]}"; do
 
   if [[ -n "$MOUNT" ]]; then
     exec 9>"$LOCK"
-    flock -w 7200 9 || die "${ID}: the cold-storage disk stayed busy for 2 hours"
+    flock -w 7200 9 || die "${ID}: the cold disk stayed busy for 2 hours"
     LOCKED=1
     if mountpoint -q "$MOUNT"; then
-      log "${ID}: ${MOUNT} is already mounted (handed over by weekly-c)"
+      log "${ID}: ${MOUNT} is already mounted (handed off by the orchestrator run)"
     elif ! mount "$MOUNT" || ! mountpoint -q "$MOUNT"; then
       die "${ID}: failed to mount $MOUNT - is the disk attached?"
     fi

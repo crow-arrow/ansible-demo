@@ -4,7 +4,7 @@
     backrest_repos_public: "{{ backrest_repos | community.general.remove_keys(target=['password', 'env']) }}"
   tags: [backrest, backrest_orchestrator]
 
-- name: Find the repositories on cold-storage disks
+- name: Find the repositories on cold disks
   ansible.builtin.set_fact:
     backrest_cold_repo_ids: >-
       {%- set ids = [] -%}
@@ -18,14 +18,14 @@
       {{ ids | unique }}
   tags: [backrest, backrest_orchestrator]
 
-- name: Require initialized repositories on cold-storage disks
+- name: Require initialized repositories on cold disks
   ansible.builtin.assert:
     quiet: true
     that:
       - not (item.auto_initialize | default(true) | bool)
       - item.guid | default('') | length == 64
     fail_msg: >-
-      Repository {{ item.id }} is on a cold-storage disk: set auto_initialize: false
+      Repository {{ item.id }} is on a cold disk: set auto_initialize: false
       and guid to the id from 'restic -r {{ item.uri }} cat config --json'.
       Initialize the repository on the disk once before the first deploy.
   loop: "{{ backrest_repos_public | selectattr('id', 'in', backrest_cold_repo_ids) }}"
@@ -77,7 +77,7 @@
     fail_msg: "Backrest {{ backrest_version }} is pinned for x86_64 and aarch64. This host is {{ ansible_facts['architecture'] }}."
   tags: [backrest]
 
-- name: Ensure cold-storage disks stay in fstab with noauto
+- name: Ensure cold disks stay in fstab with noauto
   ansible.posix.mount:
     src: "{{ item.src }}"
     path: "{{ item.path }}"
@@ -97,12 +97,12 @@
   ansible.builtin.meta: flush_handlers
   tags: [backrest]
 
-- name: Require the orchestrator for cold-storage disks
+- name: Require the orchestrator for cold disks
   ansible.builtin.assert:
     that:
       - backrest_orchestrator_enabled | bool
     fail_msg: >-
-      {{ backrest_cold_mounts | join(', ') }} are noauto cold-storage disks: only
+      {{ backrest_cold_mounts | join(', ') }} are noauto cold disks: only
       the orchestrator mounts them for a backup.
       Set backrest_orchestrator_enabled: true or drop noauto from the fstab entry.
   when: backrest_cold_mounts | length > 0

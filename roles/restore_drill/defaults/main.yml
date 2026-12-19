@@ -43,5 +43,6 @@ restore_drill_secrets_dir: /etc/restore-drill
 # one each run with mktemp: a fixed name in a shared directory could be
 # created first by another user. On disk, not tmpfs: restores can be large.
 # The unit has no PrivateTmp: it would give the drill its own mount namespace,
-# so unmounting the disk C weekly-c handed over would not reach the host.
+# so unmounting the cold disk the orchestrator run handed off would not reach
+# the host.
 restore_drill_tmp_dir: /var/tmp
