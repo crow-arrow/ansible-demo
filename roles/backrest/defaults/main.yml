@@ -84,7 +84,7 @@ backrest_notify_command: ""
 #   - { src: "UUID=xxxx", path: /mnt/backup, fstype: ext4, opts: "noauto" }
 backrest_fstab_mounts: []
 
-# Required mounts whose fstab entry has noauto: cold-storage disks. A deploy
+# Required mounts whose fstab entry has noauto: cold disks. A deploy
 # does not mount them. The orchestrator mounts one only for its plan run.
 # While a disk is offline its empty mountpoint is immutable (chattr +i), so
 # nothing can be written onto the root filesystem in its place.

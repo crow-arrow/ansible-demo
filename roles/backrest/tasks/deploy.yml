@@ -23,7 +23,7 @@
   when: item.item not in backrest_cold_mounts
   tags: [backrest]
 
-- name: Create empty cold-storage mountpoints
+- name: Create empty cold disk mountpoints
   ansible.builtin.file:
     path: "{{ item.item }}"
     state: directory
@@ -38,7 +38,7 @@
     - item.rc != 0
   tags: [backrest]
 
-- name: Make empty cold-storage mountpoints immutable
+- name: Make empty cold disk mountpoints immutable
   ansible.builtin.shell: |
     set -euo pipefail
     if lsattr -d {{ item.item | quote }} | awk '{print $1}' | grep -q i; then
@@ -302,7 +302,7 @@
     - not (backrest_auth_disabled | bool)
   tags: [backrest, backrest_orchestrator]
 
-- name: Require an orchestrator plan with a cold-storage disk
+- name: Require an orchestrator plan with a cold disk
   ansible.builtin.assert:
     that:
       - backrest_orchestrator_plan in backrest_plans | map(attribute='id')
@@ -319,7 +319,7 @@
     that:
       - not (backrest_plans | selectattr('id', 'equalto', backrest_orchestrator_plan) | map(attribute='schedule_enabled') | first | default(true) | bool)
     fail_msg: >-
-      Plan {{ backrest_orchestrator_plan }} writes to a cold-storage disk: set
+      Plan {{ backrest_orchestrator_plan }} writes to a cold disk: set
       schedule_enabled: false, or Backrest runs it while the disk is offline.
   when: backrest_orchestrator_enabled | bool
   tags: [backrest, backrest_orchestrator]
