@@ -3,7 +3,7 @@
 # Docs: https://beszel.dev
 #
 # The agent runs outside Docker: monitoring keeps working when Docker does not,
-# it sees disks mounted later (cold storage) without mount propagation tricks,
+# it sees disks mounted later (cold disks) without mount propagation tricks,
 # a backup host needs no Docker, and SMART needs no privileged container.
 
 beszel_version: "0.21.2"

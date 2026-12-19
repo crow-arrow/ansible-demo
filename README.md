@@ -11,7 +11,15 @@ Ansible for a private family cloud on two hosts, with backups that are tested, n
 
 Both hosts join the Netbird overlay. Immich, the hub and rest-server listen on the overlay
 address only, never on the internet. The terms used here are defined in
-[GLOSSARY.md](GLOSSARY.md).
+[GLOSSARY.md](GLOSSARY.md), and the decisions that are hard to reverse are recorded in
+[docs/adr/](docs/adr/):
+
+- [0001](docs/adr/0001-restore-drill-runs-by-handoff.md): the restore drill has no timer
+  of its own; the orchestrator run starts it.
+- [0002](docs/adr/0002-cold-disk-services-without-privatetmp.md): the services that mount
+  the cold disk run without `PrivateTmp`.
+- [0003](docs/adr/0003-alerts-come-from-healthchecks-not-the-hosts.md): Healthchecks
+  alerts a person about monitored jobs; the hosts send no alerts themselves.
 
 Real hostnames, addresses and secrets are not in git. The public files are
 `inventories/example/` (placeholders) and `lab/` (test values for throwaway VMs).

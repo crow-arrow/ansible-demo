@@ -78,7 +78,7 @@ backrest_plans: []
 # so the whole session counts: mount, backup, prune, check, umount.
 backrest_notify_command: ""
 
-# Cold-storage disks written to fstab with noauto (never mounted at boot).
+# Cold disks written to fstab with noauto (never mounted at boot).
 # No nofail: it makes a manual mount of a missing disk report success.
 # backrest_fstab_mounts:
 #   - { src: "UUID=xxxx", path: /mnt/backup, fstype: ext4, opts: "noauto" }
@@ -95,7 +95,7 @@ backrest_cold_mounts: >-
      | select('in', backrest_required_mounts)
      | list }}
 
-# Cold-storage wrapper for one plan, Backrest keeps running throughout:
+# Cold disk wrapper for one plan, Backrest keeps running throughout:
 #   mount -> Backup via API (plan retention runs forget) -> prune -> check
 #   (every backrest_orchestrator_check_interval_days) -> umount with retries,
 #   or hand the mounted disk over (backrest_orchestrator_handoff_command).
