@@ -44,7 +44,6 @@
     - "{{ immich_db_data_location | dirname }}"
   tags: [immich]
 
-# Holds the database password: no_log also hides the --diff output.
 - name: Write the Immich environment
   ansible.builtin.template:
     src: env.j2
@@ -66,8 +65,6 @@
   register: immich_compose
   tags: [immich]
 
-# The result holds the container environment with the database password.
-# remove_orphans drops the machine learning container when it is turned off.
 - name: Start Immich
   community.docker.docker_compose_v2:
     project_src: "{{ immich_project_dir }}"
@@ -78,7 +75,6 @@
   no_log: true
   tags: [immich]
 
-# The first start runs the database migrations and takes a while.
 - name: Wait for the Immich API
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ immich_port }}/api/server/ping"

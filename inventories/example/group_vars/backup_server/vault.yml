@@ -1,9 +1,5 @@
 ---
-# Placeholders. In your copy, replace them and encrypt:
-#   ansible-vault encrypt inventories/prod/group_vars/backup_server/vault.yml
 vault_admin_password: "replace-me-at-least-12-chars"
-# bcrypt of vault_backup_server_family_cloud_password: htpasswd -nbBC 10 family-cloud <password>
 vault_backup_server_family_cloud_bcrypt: "replace-me"
-# Same value as in family_cloud/vault.yml: the server needs it for forget/prune/check.
 vault_restic_remote_password: "replace-me"
 vault_netbird_setup_key: "replace-me"

@@ -1,18 +1,4 @@
 #!/bin/bash
-# Managed by Ansible.
-# Reports one event of a scheduled job or check to Healthchecks.
-#
-#   notify-job <job> start|success|fail [message]
-#
-# Every job is a Healthchecks check of its own, named after the job. The
-# message (the reason of a failure) is kept in the check's event log.
-# Healthchecks tells a person: once when a check fails or goes silent, once
-# when it is back. Where to (ntfy push, email) is set in its integrations.
-# The ping URL comes from {{ notify_config_dir }}/<user>.conf, readable only by
-# the user that runs the job. It reaches curl on stdin, never on the command
-# line, where 'ps' would show it.
-# Exit code 1 when Healthchecks could not be reached. Callers treat it as best
-# effort and do not fail the job because of it.
 set -uo pipefail
 
 usage() {
@@ -49,7 +35,6 @@ if [[ -z "$HC_URL" ]]; then
   exit 1
 fi
 
-# cfg <value>: escapes a value for a double-quoted string in a curl config.
 cfg() {
   local value=${1//\\/\\\\}
   printf '%s' "${value//\"/\\\"}"

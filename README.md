@@ -21,13 +21,15 @@ family_cloud                                   backup_server
     |-- nightly-b  Backrest schedule  --------->   disk B: retention, prune, check
     `-- weekly-c   orchestrator                    (systemd timers, server side)
           mount disk C -> backup -> forget,
-          prune -> monthly check -> unmount
+          prune -> monthly check -> unmount,
+          or every 4th week: restore drill, unmount
 ```
 
 - **nightly-b** runs on Backrest's own schedule. The client keeps every snapshot
   (`keep_all`): it cannot delete on an append-only server. Retention runs on the backup
   server, 7 daily / 4 weekly / 12 monthly.
-- **weekly-c** goes to a cold disk that is offline except during the run. The disk is in
+- **weekly-c** goes to a cold disk that is offline except during the run and the restore
+  drill it hands the disk to. The disk is in
   fstab with `noauto`; its empty mountpoint is immutable (`chattr +i`), so a missing disk
   makes the backup fail instead of filling the root filesystem.
 - Repositories on a cold disk are never auto-initialized: Backrest gets their id (`guid`),
@@ -82,21 +84,41 @@ before the alert.
 | `weekly-c` | Cron: `30 4 * * 6` | 4 hours | `backrest-orchestrator.timer` |
 | `backup-server-prune` | Cron: `0 13 * * 0` | 2 hours | timer on the backup server |
 | `backup-server-check` | Simple: every 35 days | 1 day | timer on the backup server, first Sunday of the month |
-| `restore-drill` | Simple: every 31 days | 7 days | `restore-drill.yml`, run by hand |
+| `restore-drill` | Simple: every 28 days | 1 day | weekly-c, every fourth Saturday |
 
 The schedules match the example inventory and the role defaults. Change them here when
-you change `backrest_plans`, `backrest_orchestrator_on_calendar` or `backup_server_*_schedule`.
+you change `backrest_plans`, `backrest_orchestrator_on_calendar`, `backup_server_*_schedule`
+or `restore_drill_interval_days`.
 
 ### Restore drill
+
+weekly-c starts it: after a successful run it hands disk C over, still mounted, when no
+drill has passed for 27 days (`restore_drill_interval_days`), so every fourth Saturday.
+The drill restores the snapshot weekly-c has just written and unmounts the disk at the
+end; when no drill is due, weekly-c unmounts it itself. A failed drill runs again the
+next Saturday. A failed weekly-c starts no drill: the drill then waits a week longer,
+and Healthchecks marks `restore-drill` down after 29 days with no fail ping of its own;
+the `weekly-c` alert comes first and tells why. If the handoff command itself fails,
+weekly-c unmounts the disk and reports the run as failed. The orchestrator timer does
+not make up a run missed while the host was off: disk C is attached only on Saturdays,
+so a late run would fail; Healthchecks reports the miss.
+To run it now and see its log:
 
 ```bash
 ansible-playbook restore-drill.yml --ask-vault-pass
 ```
 
-Run it once a month. For each repository (disk C is mounted for its turn): `restic check`,
+Both start the same `restore-drill.service`, so a run never doubles up: started while
+weekly-c's drill is running, the playbook waits for that run and reports its result. A
+manual pass counts like a scheduled one, so the next drill after weekly-c comes 27 days
+later. The log is in `journalctl -u restore-drill`. The repository credentials it needs
+stay on the family cloud in `/etc/restore-drill`, root only, as they already are in
+Backrest's config.
+
+For each repository (disk C is mounted for its turn): `restic check`,
 read 5% of the data, restore 20 random files of the latest snapshot and compare them with
 the originals, then load the newest Immich dump into a throwaway postgres and count the
-photos. The lab runs it with 100% of the data and every file.
+photos. The lab reads 100% of the data and restores 5 random files.
 
 ### Netbird access policy
 
@@ -160,7 +182,7 @@ ansible-playbook family-cloud.yml --ask-vault-pass --limit backup_server --tags 
 | `backup_server` | rest-server (append-only, private repos), server-side prune and check |
 | `beszel` | Monitoring: hub in a container, agent as a hardened systemd service, alerts |
 | `notify` | `notify-job`: job results to Healthchecks, ntfy and email; `notify-check`: host heartbeat and service checks |
-| `restore_drill` | The restore drill run by `restore-drill.yml` |
+| `restore_drill` | The restore drill: after weekly-c every fourth Saturday, or now with `restore-drill.yml` |
 
 Every download is pinned to a version and checked against a SHA-256 checksum. Admin UIs
 listen on `127.0.0.1` or the private network only.
@@ -178,8 +200,10 @@ secrets, no real host.
 - `make lab-run` deploys `family-cloud.yml`.
 - `make lab-test` deploys again and fails if anything changed, then runs the scenarios
   in `lab/verify.yml`: photos uploaded to Immich and its database dumped, both backups
-  run and report, the cold disk is offline except during its run, a missing disk makes
-  the backup fail instead of filling `/` and reaches Healthchecks only, the backup
+  run and report, weekly-c hands disk C to a due drill and `restore-drill.yml` started
+  meanwhile waits for that run, whose pings reach Healthchecks, the cold disk is offline
+  after weekly-c or after the drill, a missing disk makes the backup fail instead of
+  filling `/` and reaches Healthchecks only, the backup
   server refuses to delete snapshots, a stopped Immich fails its check on every run and
   reaches Healthchecks only, both hosts send a heartbeat, and a disk alert on the hub
   sends a push message and an email, then the recovery. The lab turns on both hub

@@ -51,9 +51,9 @@ def pick(work, sample, dump_dir):
     reservoir sampling: memory holds SAMPLE files, however large the library.
     SAMPLE 0 picks every file.
     """
-    reservoir = []  # the files picked so far
-    seen = 0  # files read so far
-    dump = None  # the newest Immich dump so far
+    reservoir = []
+    seen = 0
+    dump = None
     for node in snapshot_files(work):
         seen += 1
         if (
@@ -62,13 +62,10 @@ def pick(work, sample, dump_dir):
             and DUMP_RE.match(node["name"])
             and (dump is None or node["path"] > dump["path"])
         ):
-            # The names hold the date, so the newest sorts last.
             dump = slim(node)
         if sample == 0 or len(reservoir) < sample:
             reservoir.append(slim(node))
         else:
-            # Keep this file with chance sample/seen, in place of a random
-            # one: every file read so far then has the same chance to be in.
             slot = random.randrange(seen)
             if slot < sample:
                 reservoir[slot] = slim(node)
@@ -94,7 +91,6 @@ def sha256(path):
 
 
 def seconds(stamp):
-    # restic writes nanoseconds; Python parses up to microseconds.
     stamp = re.sub(r"(\.\d{6})\d+", r"\1", stamp).replace("Z", "+00:00")
     return int(datetime.datetime.fromisoformat(stamp).timestamp())
 

@@ -1,0 +1,61 @@
+---
+- name: Skip the drill in check mode
+  ansible.builtin.debug:
+    msg: >-
+      SKIPPED: the restore drill mounts disk C and restores data, so it has no
+      dry run. Run it without --check.
+  when: ansible_check_mode
+
+- name: Run the drill
+  when: not ansible_check_mode
+  block:
+    - name: Read the time the drill starts
+      ansible.builtin.command: date +%s.%N
+      register: restore_drill_since
+      changed_when: false
+
+    - name: Read whether weekly-c already started the drill
+      ansible.builtin.systemd:
+        name: restore-drill.service
+      register: restore_drill_unit
+
+    - name: Restore, compare and load the database dump, or wait for the run already started # noqa: command-instead-of-module
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - start
+          - restore-drill.service
+      changed_when: false
+      failed_when: false
+
+    - name: Read the pass stamp of the drill
+      ansible.builtin.stat:
+        path: "{{ restore_drill_state_dir }}/last-pass"
+      register: restore_drill_stamp
+
+    - name: Read the drill log
+      ansible.builtin.command:
+        argv: "{{ ['journalctl', '--no-pager', '--output=cat'] + restore_drill_log_filter }}"
+      vars:
+        restore_drill_log_filter: >-
+          {{ ['_SYSTEMD_INVOCATION_ID=' ~ restore_drill_unit.status.InvocationID]
+             if restore_drill_unit.status.ActiveState == 'activating' else
+             ['--unit=restore-drill.service', '--since=@' ~ restore_drill_since.stdout] }}
+      register: restore_drill_log
+      changed_when: false
+
+    - name: Show the drill log
+      ansible.builtin.debug:
+        msg: "{{ restore_drill_log.stdout_lines }}"
+
+    - name: Check the drill passed
+      ansible.builtin.assert:
+        that:
+          - restore_drill_stamp.stat.exists
+          - restore_drill_stamp.stat.mtime >= restore_drill_since.stdout | float
+        fail_msg: >-
+          {{ 'The restore drill hit its time limit (' ~ restore_drill_timeout ~ ').'
+             if restore_drill_log.stdout is search('stopped by SIGTERM') else
+             'The restore drill failed.' }}
+          See the log above, or: journalctl -u restore-drill
+        success_msg: "OK: restore drill passed for {{ restore_drill_repos | join(', ') }}"

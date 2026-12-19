@@ -1,18 +1,4 @@
 ---
-# Private family cloud on two hosts:
-#   family_cloud   hardened host -> overlay VPN -> photos -> backups -> monitoring hub
-#   backup_server  offsite copy: append-only restic repositories, monitoring agent
-#
-#   ansible-playbook family-cloud.yml --ask-vault-pass
-#   ansible-playbook family-cloud.yml --limit backup_server --tags backup_server
-#
-# Tags: base, ufw, netbird, docker, amneziawg, immich, backrest, backup_server,
-#       beszel, notify
-# Restore drill: restore-drill.yml.
-
-# First the base, the firewall and the overlay on both hosts: services bind to
-# the Netbird address, and each host needs the other's (fact netbird_ip,
-# cached, so a run with --limit sees it too).
 - name: Base and overlay
   hosts: family_cloud:backup_server
   become: true
@@ -26,7 +12,6 @@
       tags: [netbird]
       when: netbird_enabled | default(true) | bool
 
-# The Beszel hub must be up before the backup server's agent registers.
 - name: Family cloud
   hosts: family_cloud
   become: true
@@ -41,9 +26,10 @@
       tags: [immich]
     - role: backrest
       tags: [backrest]
+    - role: restore_drill
+      tags: [restore_drill]
     - role: beszel
       tags: [beszel]
-    # Last: it writes a config for the users the roles above create.
     - role: notify
       tags: [notify]
 
@@ -52,7 +38,6 @@
   become: true
 
   roles:
-    # No Docker here: the Beszel agent is a systemd service.
     - role: backup_server
       tags: [backup_server]
     - role: beszel

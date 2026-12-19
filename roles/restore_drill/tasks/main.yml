@@ -21,7 +21,6 @@
     group: root
     mode: "0700"
 
-# Root-owned and run with "python3 -I" by the script, which runs as root.
 - name: Install the drill helper
   ansible.builtin.copy:
     src: restore-drill.py
@@ -30,79 +29,54 @@
     group: root
     mode: "0644"
 
-- name: Skip the drill in check mode
-  ansible.builtin.debug:
-    msg: >-
-      SKIPPED: the restore drill mounts disk C and restores data, so it has no
-      dry run. Run it without --check.
-  when: ansible_check_mode
+- name: Create the credentials directory
+  ansible.builtin.file:
+    path: "{{ restore_drill_secrets_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
 
-- name: Run the drill
-  when: not ansible_check_mode
-  block:
-    - name: Create the secrets directory
-      ansible.builtin.file:
-        path: "{{ restore_drill_secrets_dir }}"
-        state: directory
-        owner: root
-        group: root
-        mode: "0700"
+- name: Write the repository passwords
+  ansible.builtin.copy:
+    dest: "{{ restore_drill_secrets_dir }}/{{ item.id }}.pass"
+    content: "{{ item.password }}"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ backrest_repos | selectattr('id', 'in', restore_drill_repos) }}"
+  no_log: true
 
-    - name: Write the repository passwords
-      ansible.builtin.copy:
-        dest: "{{ restore_drill_secrets_dir }}/{{ item.id }}.pass"
-        content: "{{ item.password }}"
-        owner: root
-        group: root
-        mode: "0600"
-      loop: "{{ backrest_repos | selectattr('id', 'in', restore_drill_repos) }}"
-      no_log: true
+- name: Write the repository credentials
+  ansible.builtin.copy:
+    dest: "{{ restore_drill_secrets_dir }}/{{ item.id }}.env"
+    content: |
+      RESTIC_PASSWORD_FILE={{ restore_drill_secrets_dir }}/{{ item.id }}.pass
+      {% for line in item.env | default([]) %}
+      {{ line }}
+      {% endfor %}
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ backrest_repos | selectattr('id', 'in', restore_drill_repos) }}"
+  no_log: true
 
-    - name: Write the repository credentials
-      ansible.builtin.copy:
-        dest: "{{ restore_drill_secrets_dir }}/{{ item.id }}.env"
-        content: |
-          RESTIC_PASSWORD_FILE={{ restore_drill_secrets_dir }}/{{ item.id }}.pass
-          {% for line in item.env | default([]) %}
-          {{ line }}
-          {% endfor %}
-        owner: root
-        group: root
-        mode: "0600"
-      loop: "{{ backrest_repos | selectattr('id', 'in', restore_drill_repos) }}"
-      no_log: true
+- name: Create the drill state directory
+  ansible.builtin.file:
+    path: "{{ restore_drill_state_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
 
-    # A check: it mounts, restores and loads only temporarily and cleans up
-    # after itself, so it leaves the host as it found it. At the time limit
-    # timeout sends SIGTERM, on which the script still cleans up (disk C
-    # offline, failure reported); SIGKILL only if that takes 10 minutes more.
-    - name: Restore, compare and load the database dump
-      ansible.builtin.command:
-        argv:
-          - timeout
-          - --kill-after=10m
-          - "{{ restore_drill_timeout }}"
-          - "{{ restore_drill_script }}"
-      register: restore_drill_run
-      changed_when: false
-      failed_when: false
+- name: Install the drill service
+  ansible.builtin.template:
+    src: restore-drill.service.j2
+    dest: /etc/systemd/system/restore-drill.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd for the restore drill
 
-    - name: Show the drill log
-      ansible.builtin.debug:
-        msg: "{{ restore_drill_run.stdout_lines + restore_drill_run.stderr_lines }}"
-
-    - name: Check the drill passed
-      ansible.builtin.assert:
-        that:
-          - restore_drill_run.rc == 0
-        fail_msg: >-
-          {{ 'The restore drill hit its time limit (' ~ restore_drill_timeout ~ ').'
-             if restore_drill_run.rc == 124 else
-             'The restore drill failed (exit code ' ~ restore_drill_run.rc ~ ').' }}
-          See the log above.
-        success_msg: "OK: restore drill passed for {{ restore_drill_repos | join(', ') }}"
-  always:
-    - name: Remove the repository credentials
-      ansible.builtin.file:
-        path: "{{ restore_drill_secrets_dir }}"
-        state: absent
+- name: Apply the drill unit
+  ansible.builtin.meta: flush_handlers

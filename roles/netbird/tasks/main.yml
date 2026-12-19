@@ -67,8 +67,6 @@
   check_mode: false
   tags: [netbird]
 
-# The key reaches the client in a file (on tmpfs), not on the command line
-# where 'ps' and the shell history would show it. Removed right after.
 - name: Join the Netbird network
   when: netbird_status.stdout is not search('"daemonStatus":\s*"Connected"')
   tags: [netbird]

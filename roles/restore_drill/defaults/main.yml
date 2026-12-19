@@ -1,7 +1,8 @@
 ---
-# Restore drill: proves that the backups can be restored. Run by
-# restore-drill.yml, for every repository in backrest_repos. What runs on the
-# host: templates/restore-drill.sh.j2 and files/restore-drill.py.
+# Restore drill: proves that the backups can be restored, for every
+# repository in backrest_repos. Installed by family-cloud.yml, run after
+# weekly-c when it is due, or now by restore-drill.yml. What runs on the host:
+# templates/restore-drill.sh.j2 and files/restore-drill.py.
 
 # Share of the repository data that 'restic check' reads.
 restore_drill_sample_percent: 5
@@ -19,7 +20,16 @@ restore_drill_notify_command: "{{ backrest_notify_command | default('') }}"
 # The orchestrator's lock: disk C is never used by both at once.
 restore_drill_lock: "{{ backrest_orchestrator_lock | default('/run/backrest-orchestrator.lock') }}"
 
-# Time limit of the whole drill, in timeout(1) form (30m, 6h). A guard
+# How often the drill runs after weekly-c. weekly-c hands disk C over, still
+# mounted, when no drill has passed for this many days (inventory:
+# backrest_orchestrator_handoff_command); the drill then restores the snapshot
+# just written. 27: every fourth Saturday, as a run starts a little later or
+# earlier each week. A failed drill is not a pass: it runs again next week.
+restore_drill_interval_days: 27
+# Holds the stamp of the last pass (last-pass).
+restore_drill_state_dir: /var/lib/restore-drill
+
+# Time limit of the whole drill (TimeoutStartSec: 30min, 6h). A guard
 # against a hang, which would keep disk C online and the lock taken: set it
 # well above a normal run, which grows with the data (sample_percent).
 restore_drill_timeout: 6h
@@ -27,8 +37,11 @@ restore_drill_timeout: 6h
 restore_drill_script: /usr/local/sbin/restore-drill.sh
 # JSON and file work of the script (files/restore-drill.py).
 restore_drill_helper: /usr/local/lib/restore-drill.py
-restore_drill_secrets_dir: /run/restore-drill
+# Repository passwords and credentials, root only (0700, files 0600).
+restore_drill_secrets_dir: /etc/restore-drill
 # Where the drill makes its work directory (restored files, the dump), a new
 # one each run with mktemp: a fixed name in a shared directory could be
 # created first by another user. On disk, not tmpfs: restores can be large.
+# The unit has no PrivateTmp: it would give the drill its own mount namespace,
+# so unmounting the disk C weekly-c handed over would not reach the host.
 restore_drill_tmp_dir: /var/tmp

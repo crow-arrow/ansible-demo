@@ -1,17 +1,16 @@
 ---
-# Restore drill: proves that the backups can be restored, for every
-# repository in backrest_repos (remote-b on the backup server, cold-c on
-# disk C). Run it by hand, e.g. once a month:
-#
-#   ansible-playbook restore-drill.yml --ask-vault-pass
-#
-# Steps and settings: roles/restore_drill. The result goes to notify-job as
-# "restore-drill", and the playbook fails when the drill does.
-
 - name: Restore drill
   hosts: family_cloud
   become: true
 
-  roles:
-    - role: restore_drill
+  tasks:
+    - name: Install the drill
+      ansible.builtin.import_role:
+        name: restore_drill
+      tags: [restore_drill]
+
+    - name: Run the drill
+      ansible.builtin.import_role:
+        name: restore_drill
+        tasks_from: run
       tags: [restore_drill]

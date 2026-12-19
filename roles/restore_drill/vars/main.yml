@@ -1,7 +1,4 @@
 ---
-# Id, uri and the cold-storage mountpoint each repository needs, without
-# passwords: the script template loops over this list. A role var, not a
-# set_fact, so the script also renders without running the role (CI).
 restore_drill_repo_list: >-
   {%- set cold = backrest_fstab_mounts | default([])
         | selectattr('opts', 'search', 'noauto') | map(attribute='path') | list -%}
@@ -13,4 +10,4 @@ restore_drill_repo_list: >-
   {%- endfor -%}
   {%- set _ = out.append({'id': repo.id, 'uri': repo.uri, 'mount': ns.mount}) -%}
   {%- endfor -%}
-  {{ out }}
+  {{ out | sort(attribute='mount', reverse=true) }}

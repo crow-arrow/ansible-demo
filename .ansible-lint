@@ -1,5 +1,4 @@
 ---
-# ansible-lint settings, used locally and in CI (.github/workflows/lint.yml).
 profile: production
 
 exclude_paths:

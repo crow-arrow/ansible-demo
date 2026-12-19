@@ -1,6 +1,4 @@
 ---
-# Two throwaway test VMs, created by 'make lab-up'. Their addresses come from
-# LAB_IP and LAB_BACKUP_IP; the Makefile sets both from Multipass.
 lab:
   vars:
     ansible_user: ubuntu

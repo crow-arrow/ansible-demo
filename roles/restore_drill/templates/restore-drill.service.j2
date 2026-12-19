@@ -1,0 +1,10 @@
+[Unit]
+Description=Restore drill: restore from the backups and check the result
+Wants=network-online.target
+After=network-online.target docker.service backrest.service
+
+[Service]
+Type=oneshot
+ExecStart={{ restore_drill_script }}
+TimeoutStartSec={{ restore_drill_timeout }}
+TimeoutStopSec=10min

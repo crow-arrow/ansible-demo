@@ -1,9 +1,4 @@
 ---
-# Renders every shell script template for each host of an inventory, on the
-# control machine only, so CI can run shellcheck on what the hosts would get.
-#   ansible-playbook tests/render-scripts.yml -e render_dir=/path/to/out
-# Nothing connects to a host and no role task runs: the roles are imported
-# with "when: false" for their defaults and vars alone.
 - name: Render the shell scripts
   hosts: all
   gather_facts: false
@@ -12,13 +7,10 @@
   vars:
     render_host_dir: "{{ render_dir }}/{{ inventory_hostname }}"
   tasks:
-    # Set by the netbird role at run time, and read through hostvars by the
-    # other host: a fact, not a play var. Any documentation address will do.
     - name: Stand in for the Netbird address
       ansible.builtin.set_fact:
         netbird_ip: 198.51.100.10
 
-    # immich and beszel for the ports the service checks name.
     - name: Load the immich role
       ansible.builtin.import_role:
         name: immich

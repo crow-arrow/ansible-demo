@@ -1,5 +1,4 @@
 ---
-# Static checks only: no VMs in CI. The lab (make lab-test) covers behaviour.
 name: Lint
 
 on:
@@ -17,7 +16,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # ansible.cfg points at the private inventories/prod, which is not in git.
   ANSIBLE_INVENTORY: inventories/example/hosts.yml
   ANSIBLE_CACHE_PLUGIN: memory
   PY_COLORS: "1"
@@ -54,8 +52,6 @@ jobs:
       - name: ansible-lint
         run: ansible-lint
 
-      # The scripts are Jinja templates: shellcheck reads them as the hosts
-      # get them, rendered for the example inventory and for the lab.
       - name: Render the shell scripts
         env:
           LAB_IP: 192.0.2.10
@@ -67,6 +63,5 @@ jobs:
       - name: shellcheck
         run: find "$RUNNER_TEMP/scripts" -name '*.sh' -print0 | xargs -0 shellcheck
 
-      # Settings and exclusions in ruff.toml.
       - name: ruff
         run: ruff check --no-cache .

@@ -1,9 +1,4 @@
 ---
-# Cold-storage disks stay offline during a deploy: repositories on them are
-# skipped here and only the orchestrator mounts the disk.
-
-# findmnt --target falls back to the parent filesystem (/) for a plain
-# directory, so it cannot tell a missing disk apart. mountpoint can.
 - name: Check which required disks are mounted
   ansible.builtin.command: mountpoint -q {{ item }}
   loop: "{{ backrest_required_mounts }}"
@@ -15,7 +10,7 @@
 
 - name: Require always-on backup disks to be mounted
   ansible.builtin.assert:
-    quiet: true # loop item is printed in full otherwise; fail_msg still shows
+    quiet: true
     that:
       - item.rc == 0
     fail_msg: >-
@@ -28,9 +23,6 @@
   when: item.item not in backrest_cold_mounts
   tags: [backrest]
 
-# While a cold disk is offline, nothing may create files in its place on the
-# root filesystem. Mounting onto an immutable directory still works.
-# Only touched when offline: on a mounted disk this would lock the disk's root.
 - name: Create empty cold-storage mountpoints
   ansible.builtin.file:
     path: "{{ item.item }}"
@@ -46,8 +38,6 @@
     - item.rc != 0
   tags: [backrest]
 
-# Not the file module's attributes: "+i": it compares the whole flag string
-# ("ie" on ext4) with "i" and reports a change on every run.
 - name: Make empty cold-storage mountpoints immutable
   ansible.builtin.shell: |
     set -euo pipefail
@@ -121,7 +111,7 @@
 
 - name: Fail when a local repository is missing
   ansible.builtin.assert:
-    quiet: true # loop item is printed in full otherwise; fail_msg still shows
+    quiet: true
     that:
       - item.stat.exists | default(false)
     fail_msg: >-
@@ -234,8 +224,6 @@
   notify: Restart backrest
   tags: [backrest]
 
-# Holds the restic repository passwords and UI password hashes:
-# no_log also suppresses the --diff output.
 - name: Render the desired Backrest config
   ansible.builtin.template:
     src: config.json.j2
@@ -257,21 +245,15 @@
       --group {{ backrest_group }}
   register: backrest_config_check
   changed_when: (backrest_config_check.stdout_lines | first | default('')) == 'CHANGED'
-  # Read-only (--check), so it also runs in a dry run: 'script' is skipped in
-  # check mode otherwise, and --check would never report config drift.
   check_mode: false
   tags: [backrest]
 
-# The script prints field paths only (e.g. repos[0].guid), never values.
-# Not a handler: the list must show now, before Backrest is stopped.
 - name: Show which Backrest config fields differ # noqa: no-handler
   ansible.builtin.debug:
     msg: "{{ backrest_config_check.stdout_lines | select('match', '^differs: ') | first | default('') }}"
   when: backrest_config_check.changed
   tags: [backrest]
 
-# Not a handler: the service must be down before the next task writes config.json,
-# otherwise Backrest overwrites it on shutdown.
 - name: Stop Backrest before replacing its config # noqa: no-handler
   ansible.builtin.systemd:
     name: backrest
@@ -295,7 +277,6 @@
   changed_when: backrest_config_write.stdout | trim == 'CHANGED'
   tags: [backrest]
 
-# Backrest runs all the time; the orchestrator never stops it.
 - name: Enable and start Backrest
   ansible.builtin.systemd:
     name: backrest
@@ -377,7 +358,6 @@
   when: backrest_orchestrator_enabled | bool
   tags: [backrest, backrest_orchestrator]
 
-# Root-owned and run with "python3 -I" by the script, which runs as root.
 - name: Install the orchestrator's API helper
   ansible.builtin.copy:
     src: backrest-orchestrator-api.py
@@ -409,8 +389,6 @@
     - backrest_orchestrator_timer_enabled | bool
   tags: [backrest, backrest_orchestrator]
 
-# The service is installed whenever the orchestrator is: it is also the way to
-# start a run by hand (systemctl start backrest-orchestrator).
 - name: Install the orchestrator service and timer
   ansible.builtin.template:
     src: "{{ item }}.j2"

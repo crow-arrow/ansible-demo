@@ -1,25 +1,7 @@
 ---
-# Lab scenarios, run by 'make lab-test' after the second deploy:
-#   Immich: an admin uploads photos, Immich dumps its database
-#   nightly-b writes to the backup server and reports to Healthchecks
-#   weekly-c from its timer's service: mount -> backup -> umount, reported
-#   disk C pulled: weekly-c fails, writes nothing onto /, and the failure
-#     reaches Healthchecks only (it alone tells a person)
-#   Immich stopped: its check fails on every run, Healthchecks only
-#   deleting a snapshot from the client is refused (append-only)
-#   a disk alert on the hub: a push and an email, then the recovery
-# plus server-side maintenance and Beszel on both hosts.
-# Notifications land in the lab sink (lab/files/notify-sink.py).
-#
-#   ansible-playbook -i lab/inventory.yml lab/verify.yml
-#
-# Targets only the group "lab". Every check fails with a plain message.
-
 - name: Verify what both lab VMs share
   hosts: lab
   become: true
-  # No task needs host facts. Without fact gathering the address assert runs
-  # first, on the control machine, before any SSH connection is tried.
   gather_facts: false
 
   tasks:
@@ -70,7 +52,6 @@
   gather_facts: false
 
   vars:
-    # Paths come from lab/group_vars, the same values the roles use.
     lab_cold_disk: "{{ backrest_fstab_mounts | first }}"
     lab_cold_mount: "{{ lab_cold_disk.path }}"
     lab_cold_repo: "{{ backrest_repos | selectattr('id', 'equalto', 'cold-c') | map(attribute='uri') | first }}"
@@ -78,19 +59,13 @@
     lab_orchestrator: /usr/local/sbin/backrest-orchestrator.sh
     lab_immich_url: "http://{{ ansible_host }}:2283/api"
     lab_immich_dumps: "{{ immich_upload_location }}/backups"
-    # Small real JPEGs from lab/files/immich, so Immich can make thumbnails.
-    # The random files on disk A are backup test data, not images.
     lab_immich_photos: [lab-2023.jpg, lab-2024.jpg, lab-2025.jpg]
     lab_check_job: immich
 
   tasks:
-    # Only messages of this run count. Truncated, not replaced: the file
-    # belongs to the sink's dynamic user.
     - name: Clear the notification sink log
       ansible.builtin.command: truncate -c -s 0 {{ lab_sink_log }}
       changed_when: true
-    # The result is the full 'docker inspect', including the container
-    # environment with passwords: never print it.
     - name: Read the Beszel hub container
       community.docker.docker_container_info:
         name: beszel
@@ -110,8 +85,6 @@
           - ansible_facts.services['backrest.service'].state | default('') == 'running'
         fail_msg: "backrest.service is not running. See 'journalctl -u backrest'."
         success_msg: "OK: Backrest is running"
-
-    # --- disk A online, disk C offline and its mountpoint locked --------------
 
     - name: Read mounted filesystems
       ansible.builtin.slurp:
@@ -138,16 +111,12 @@
         fail_msg: "Disk C must be unmounted and {{ lab_cold_mount }} immutable (chattr +i) after a deploy."
         success_msg: "OK: disk C is offline, {{ lab_cold_mount }} is immutable"
 
-    # --- scenario: Immich, photos and the nightly database dump ---------------
-
-    # Reached on the VM address, the lab's stand-in for the Netbird IP.
     - name: Check Immich answers on its bind address
       ansible.builtin.uri:
         url: "{{ lab_immich_url }}/server/ping"
       register: lab_immich_ping
       failed_when: lab_immich_ping.json.res | default('') != 'pong'
 
-    # 201 on a new server, 400 when the admin exists from an earlier run.
     - name: Create the Immich admin
       ansible.builtin.uri:
         url: "{{ lab_immich_url }}/auth/admin-sign-up"
@@ -174,8 +143,6 @@
       register: lab_immich_login
       no_log: true
 
-    # Outside disk A: the checksums of disk A's sample files must not change.
-    # A new directory each run (0700, root), removed again below.
     - name: Create a directory for the lab photos
       ansible.builtin.tempfile:
         state: directory
@@ -192,10 +159,6 @@
             group: root
             mode: "0644"
 
-        # 201 for a new photo, 200 for a duplicate. curl on the VM, not 'uri':
-        # 'uri' reads a multipart file on the control machine. The token goes
-        # in on stdin, never on the command line. The body ({"id", "status"})
-        # is printed first, the HTTP code on the last line.
         - name: Upload photos to Immich
           ansible.builtin.command:
             argv:
@@ -225,7 +188,6 @@
             path: "{{ lab_immich_upload_dir.path }}"
             state: absent
 
-    # Accepted is not processed: 404 until Immich has made the thumbnail.
     - name: Wait for Immich to make the thumbnails
       ansible.builtin.uri:
         url: "{{ lab_immich_url }}/assets/{{ (item.stdout_lines | first | from_json).id }}/thumbnail"
@@ -243,7 +205,6 @@
       ansible.builtin.debug:
         msg: "OK: Immich made thumbnails for {{ lab_immich_thumb.results | length }} uploaded photos"
 
-    # The nightly 02:00 job, started now.
     - name: Start Immich's database dump
       ansible.builtin.uri:
         url: "{{ lab_immich_url }}/jobs"
@@ -266,18 +227,12 @@
       retries: 30
       delay: 2
 
-    # --- scenario: Immich goes down, Healthchecks alone hears it -------------
-
-    # notify-check runs every 5 minutes; here it is run by hand. It exits
-    # non-zero while a service is down, so a failed start is expected there.
     - name: Run the checks while Immich is up
       ansible.builtin.systemd:
         name: notify-check.service
         state: started
       changed_when: true
 
-    # The timer can also run during the scenario: only lines written after this
-    # point count.
     - name: Count the sink lines before the outage
       ansible.builtin.command: cat {{ lab_sink_log }}
       register: lab_sink_before
@@ -304,8 +259,6 @@
           register: lab_sink
           changed_when: false
 
-        # Healthchecks hears every failed check and tells a person once; the
-        # host itself sends no push and no email, so nothing arrives twice.
         - name: Check only Healthchecks heard of the outage
           vars:
             lab_outage: "{{ lab_sink.stdout_lines[lab_sink_before.stdout_lines | length :] }}"
@@ -354,9 +307,6 @@
           success, and the Beszel hub check should have reached Healthchecks.
         success_msg: "OK: Immich is back, Healthchecks knows; the Beszel hub is checked too"
 
-    # --- scenario: nightly-b writes to the backup server ----------------------
-
-    # The same call Backrest's own schedule makes every night. Blocks until done.
     - name: Run nightly-b through the Backrest API
       ansible.builtin.uri:
         url: "http://{{ backrest_bind | default('127.0.0.1:9898') }}/v1.Backrest/Backup"
@@ -379,7 +329,6 @@
         fail_msg: "nightly-b failed (HTTP {{ lab_nightly.status | default('no answer') }}). See the Backrest UI or 'journalctl -u backrest'."
         success_msg: "OK: nightly-b finished"
 
-    # Backrest's plan hooks: notify-job as the user "backup".
     - name: Wait for the nightly-b start and success pings
       ansible.builtin.command: cat {{ lab_sink_log }}
       register: lab_sink
@@ -390,9 +339,6 @@
       delay: 2
       changed_when: false
 
-    # --- scenario: weekly-c mount -> backup -> umount -------------------------
-
-    # The systemd module without a state only reads the unit.
     - name: Read the orchestrator timer
       ansible.builtin.systemd:
         name: backrest-orchestrator.timer
@@ -408,25 +354,100 @@
           and {{ lab_orchestrator_timer.status.ActiveState }}, not enabled and active.
         success_msg: "OK: backrest-orchestrator.timer is enabled and waiting"
 
-    # Through the unit the timer starts, as the schedule would: this also
-    # proves the disk it mounts is visible to Backrest outside the unit.
-    - name: Run weekly-c through the orchestrator service
+    - name: Make the restore drill due
+      ansible.builtin.file:
+        path: /var/lib/restore-drill/last-pass
+        state: absent
+
+    - name: Run weekly-c through the orchestrator service, without waiting for it
+      ansible.builtin.systemd:
+        name: backrest-orchestrator.service
+        state: started
+        no_block: true
+      changed_when: true
+
+    - name: Wait for weekly-c to start the restore drill
+      ansible.builtin.systemd:
+        name: restore-drill.service
+      register: lab_drill_unit
+      until: lab_drill_unit.status.ActiveState == 'activating'
+      retries: 120
+      delay: 5
+
+    - name: Run the drill as restore-drill.yml does, while the drill weekly-c started is running
+      ansible.builtin.include_role:
+        name: restore_drill
+        tasks_from: run
+
+    - name: Check restore-drill.yml waited for the drill on the disk weekly-c handed over
+      ansible.builtin.assert:
+        that:
+          - restore_drill_unit.status.ActiveState == 'activating'
+          - restore_drill_log.stdout is search('already mounted [(]handed over by weekly-c[)]')
+        fail_msg: >-
+          restore-drill.yml did not join the drill weekly-c started, or that drill
+          mounted disk C again instead of using the handed-over mount.
+          See journalctl -u restore-drill.
+        success_msg: "OK: weekly-c handed disk C to the restore drill, and restore-drill.yml waited for it"
+
+    - name: Wait for the restore drill start and success pings
+      ansible.builtin.command: cat {{ lab_sink_log }}
+      register: lab_sink
+      until:
+        - lab_sink.stdout is search('/hc/restore-drill/start')
+        - lab_sink.stdout is search('/hc/restore-drill[?]')
+      retries: 15
+      delay: 2
+      changed_when: false
+
+    - name: Read mounted filesystems after weekly-c and the drill
+      ansible.builtin.slurp:
+        src: /proc/mounts
+      register: lab_mounts_after
+
+    - name: Check disk C is offline again
+      ansible.builtin.assert:
+        that:
+          - lab_cold_mount not in (lab_mounts_after.content | b64decode).splitlines() | map('split') | map(attribute=1)
+        fail_msg: "{{ lab_cold_mount }} is still mounted after weekly-c and the drill."
+        success_msg: "OK: disk C is offline again after weekly-c and the drill"
+
+    - name: Read the time before the second weekly-c
+      ansible.builtin.command: date +%s.%N
+      register: lab_second_since
+      changed_when: false
+
+    - name: Run weekly-c again, with no drill due
       ansible.builtin.systemd:
         name: backrest-orchestrator.service
         state: started
       changed_when: true
 
-    - name: Read mounted filesystems after weekly-c
+    - name: Read the restore drill log since the second weekly-c
+      ansible.builtin.command:
+        argv:
+          - journalctl
+          - --no-pager
+          - --output=cat
+          - --unit=restore-drill.service
+          - --since=@{{ lab_second_since.stdout }}
+      register: lab_drill_second
+      changed_when: false
+
+    - name: Read mounted filesystems after the second weekly-c
       ansible.builtin.slurp:
         src: /proc/mounts
-      register: lab_mounts_after
+      register: lab_mounts_second
 
-    - name: Check the orchestrator released disk C
+    - name: Check weekly-c unmounted disk C itself
       ansible.builtin.assert:
         that:
-          - lab_cold_mount not in (lab_mounts_after.content | b64decode).splitlines() | map('split') | map(attribute=1)
-        fail_msg: "The orchestrator left {{ lab_cold_mount }} mounted."
-        success_msg: "OK: disk C is offline again after weekly-c"
+          - lab_drill_second.stdout | length == 0
+          - lab_cold_mount not in (lab_mounts_second.content | b64decode).splitlines() | map('split') | map(attribute=1)
+        fail_msg: >-
+          With no drill due, weekly-c must not start one and must leave
+          {{ lab_cold_mount }} unmounted. See /var/log/backrest-orchestrator.log.
+        success_msg: "OK: no drill due, weekly-c unmounted disk C itself"
 
     - name: Check weekly-c reported its success
       ansible.builtin.command: cat {{ lab_sink_log }}
@@ -462,10 +483,6 @@
             path: "{{ lab_cold_mount }}"
             state: unmounted
 
-    # --- both backups complete without warnings -------------------------------
-
-    # Backrest reports a backup that skipped unreadable files as "completed
-    # with warnings" and the API still answers 200, so check the status itself.
     - name: Read the latest backup of each plan
       ansible.builtin.uri:
         url: "http://{{ backrest_bind | default('127.0.0.1:9898') }}/v1.Backrest/GetOperations"
@@ -482,9 +499,6 @@
       register: lab_plan_ops
       no_log: true
 
-    # Only plan names and statuses: the loop below must not carry the request
-    # with its password, which -v or a failure would print. Scheduled runs are
-    # listed ahead as STATUS_PENDING, so only finished backups count.
     - name: Keep the status of the latest backup of each plan
       ansible.builtin.set_fact:
         lab_backup_statuses: >-
@@ -511,8 +525,6 @@
       loop_control:
         label: "{{ item.plan }}"
 
-    # --- scenario: disk C pulled -----------------------------------------------
-
     - name: Pull disk C and run weekly-c without it
       block:
         - name: Find the loop device of disk C
@@ -525,7 +537,6 @@
           ansible.builtin.command: losetup -d {{ lab_cold_loop.stdout_lines | first }}
           changed_when: true
 
-        # The script itself, not the service: its output carries the reason.
         - name: Run weekly-c with disk C missing
           ansible.builtin.command: "{{ lab_orchestrator }}"
           register: lab_pulled_run
@@ -543,7 +554,6 @@
           ansible.builtin.assert:
             that:
               - lab_pulled_run.rc != 0
-              # It must stop at the mount, before Backrest is asked to back up.
               - "'failed to mount' in (lab_pulled_run.stdout + lab_pulled_run.stderr)"
               - lab_pulled_files.matched == 0
             fail_msg: >-
@@ -556,7 +566,6 @@
           register: lab_sink
           changed_when: false
 
-        # Healthchecks alone tells a person: the host sends no push or email.
         - name: Check the failure reached Healthchecks only
           ansible.builtin.assert:
             that:
@@ -578,8 +587,6 @@
   gather_facts: false
 
   vars:
-    # Role defaults are not visible here: backup_server_mount comes from
-    # lab/group_vars, "restic" is the default backup_server_data_dir below it.
     lab_remote_repo: "{{ backup_server_mount }}/restic/family-cloud"
 
   tasks:
@@ -606,10 +613,6 @@
         fail_msg: "No snapshot in {{ lab_remote_repo }}. See the Backrest UI on family-cloud."
         success_msg: "OK: {{ lab_remote_snapshots.matched }} snapshot(s) in remote-b on disk B"
 
-    # --- scenario: append-only -------------------------------------------------
-
-    # family-cloud tries to delete its own snapshot, as an attacker on that
-    # host would. Append-only mode must refuse with 403.
     - name: Try to delete a snapshot from family-cloud
       ansible.builtin.uri:
         url: "http://{{ backup_server_listen }}/family-cloud/snapshots/{{ (lab_remote_snapshots.files | first).path | basename }}"
@@ -629,10 +632,6 @@
         fail_msg: "Expected HTTP 403 for the delete, got {{ lab_delete_attempt.status | default('no answer') }}. 200/204 means append-only is off."
         success_msg: "OK: append-only refused the delete (HTTP 403)"
 
-    # --- server-side maintenance ---------------------------------------------
-
-    # A oneshot service: starting it waits until it ends, and the task fails
-    # when the run fails. Details: journalctl -u backup-server-maintenance@<name>.
     - name: Run the server-side maintenance (prune, then check)
       ansible.builtin.systemd:
         name: "backup-server-maintenance@{{ item }}.service"
@@ -649,8 +648,6 @@
         or lab_sink.stdout is not search('/hc/backup-server-check[?]')
       changed_when: false
 
-    # --- beszel: the hub sees both hosts ------------------------------------
-
     - name: Log in to the Beszel hub
       ansible.builtin.uri:
         url: "http://127.0.0.1:8090/api/collections/users/auth-with-password"
@@ -664,7 +661,6 @@
       failed_when: false
       no_log: true
 
-    # The agent may need a few seconds to connect after a deploy.
     - name: Wait until both systems report to the hub
       ansible.builtin.uri:
         url: "http://127.0.0.1:8090/api/collections/systems/records"
@@ -689,9 +685,6 @@
           {{ lab_hub_systems.json['items'] | default([])
              | selectattr('status', 'equalto', 'up') | map(attribute='name') | list }}
 
-    # --- heartbeat: both hosts ping Healthchecks ----------------------------
-
-    # The timer fires every few minutes; one run now proves the path.
     - name: Run the checks once on both hosts
       ansible.builtin.systemd:
         name: notify-check.service
@@ -700,7 +693,6 @@
       loop: ["{{ lab_cloud_host }}", "{{ inventory_hostname }}"]
       changed_when: true
 
-    # No state given: the module only reads the unit.
     - name: Read the check timers
       ansible.builtin.systemd:
         name: notify-check.timer
@@ -723,11 +715,6 @@
         fail_msg: "Expected an active notify-check timer and a heartbeat ping from {{ lab_cloud_host }} and {{ inventory_hostname }}."
         success_msg: "OK: both hosts send a heartbeat"
 
-    # --- scenario: a hardware alert, the hub sends a push and an email ------
-
-    # The disk alert of this host is lowered to 1%, so the next agent update
-    # trips it; then it goes back and the hub reports the recovery. min 1:
-    # the hub alerts at once instead of averaging over minutes.
     - name: Trip the disk alert and wait for the alerts
       vars:
         lab_backup_system_id: >-
@@ -744,9 +731,6 @@
           delegate_to: "{{ lab_cloud_host }}"
           no_log: true
 
-        # Title: "<host> disk usage above threshold". The email subject may be
-        # MIME-encoded ("=?UTF-8?q?backup_disk_usage..."): spaces are then
-        # underscores.
         - name: Wait for the alert push and email
           ansible.builtin.command: cat {{ lab_sink_log }}
           delegate_to: "{{ lab_cloud_host }}"
@@ -773,7 +757,6 @@
           delegate_to: "{{ lab_cloud_host }}"
           no_log: true
 
-        # The next run trips the alert again only once it has been resolved.
         - name: Wait for the recovery push
           ansible.builtin.command: cat {{ lab_sink_log }}
           delegate_to: "{{ lab_cloud_host }}"
@@ -784,7 +767,6 @@
           delay: 10
           changed_when: false
       always:
-        # The role's value (roles/beszel/defaults: Disk 85% for 10 minutes).
         - name: Put the disk alert back as the role sets it
           ansible.builtin.uri:
             url: "http://127.0.0.1:8090/api/beszel/user-alerts"

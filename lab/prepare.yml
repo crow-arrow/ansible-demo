@@ -1,27 +1,12 @@
 ---
-# Lab-only preparation, run by 'make lab-up' before family-cloud.yml:
-#   family-cloud  disk A (data, mounted at /mnt/data) with sample "photos"
-#                 and their checksums; disk C (cold) with the cold-c repository;
-#                 the notification sink (stands in for ntfy, Healthchecks, SMTP)
-#   backup        disk B
-# Every disk is a loop device with ext4 and a fixed lab UUID, so the roles
-# treat them like real disks: fstab by UUID.
-#
-#   ansible-playbook -i lab/inventory.yml lab/prepare.yml
-#
-# Targets only the group "lab", so it is a no-op on any other inventory.
-
 - name: Prepare the lab disks
   hosts: lab
   become: true
-  # The address assert runs first, on the control machine, before any SSH
-  # connection is tried. Facts are gathered after it.
   gather_facts: false
 
   vars:
     lab_disk_dir: /var/lib/lab
     lab_disk_size: 2G
-    # Fixed lab UUIDs from lab/group_vars, the same values the roles mount.
     lab_disks: >-
       {{ [{'name': 'b', 'src': backup_server_disk.src}] if 'backup_server' in group_names
          else [{'name': 'a', 'src': lab_data_disk.src},
@@ -54,8 +39,6 @@
       loop_control:
         label: "disk {{ item.name | upper }}"
 
-    # A loop device disappears on reboot; this unit attaches it again before
-    # the filesystems are mounted, like a disk that is plugged in.
     - name: Install the loop disk script
       ansible.builtin.copy:
         dest: /usr/local/sbin/lab-disks
@@ -64,7 +47,6 @@
         mode: "0755"
         content: |
           #!/bin/bash
-          # Lab only: attach the file-backed lab disks as loop devices.
           set -euo pipefail
           for image in {{ lab_disk_dir }}/disk-*.img; do
             [[ -e "$image" ]] || continue
@@ -102,8 +84,6 @@
         enabled: true
         daemon_reload: true
 
-    # The script attaches only images without a loop device, so it also picks
-    # up an image added to a running lab.
     - name: Attach the lab disks
       ansible.builtin.command: /usr/local/sbin/lab-disks
       register: lab_attach
@@ -127,8 +107,6 @@
       loop_control:
         label: "disk {{ item.item.name | upper }}"
 
-    # Disk A stays mounted like a real data disk. Disks B and C are left to
-    # the roles: B is mounted by backup_server, C only by the orchestrator.
     - name: Mount disk A at the data path
       ansible.posix.mount:
         src: "{{ lab_data_disk.src }}"
@@ -147,18 +125,13 @@
     lab_cold_mount: "{{ lab_cold_disk.path }}"
     lab_data: "{{ lab_data_disk.path }}"
     lab_cold_repo: "{{ backrest_repos | selectattr('id', 'equalto', 'cold-c') | map(attribute='uri') | first }}"
-    # Owner of the repository files: the default backrest_user of the role.
     lab_backrest_user: backup
-    # Sample "photos": random, incompressible files in folders per year.
     lab_photo_years: [2023, 2024, 2025]
     lab_photos_per_year: 10
     lab_photo_size_mb: 10
-    # On disk A next to the photos: a new disk gets new photos, and a restore
-    # of /mnt/data brings the checksums along.
     lab_checksum_file: "{{ lab_data }}/photos.sha256"
 
   tasks:
-    # Started before the deploy: the first backups already report to it.
     - name: Install the notification sink
       ansible.builtin.copy:
         src: files/notify-sink.py
@@ -213,7 +186,6 @@
         executable: /bin/bash
         creates: "{{ lab_checksum_file }}"
 
-    # restic only for this one-time step; Backrest brings its own restic.
     - name: Install restic to create the cold-c repository
       ansible.builtin.apt:
         name: restic
@@ -230,8 +202,6 @@
         mode: "0755"
 
     - name: Create the cold-c repository on disk C
-      # The user "backup" has the root-owned home /var/backups, where Ansible
-      # cannot create its temporary directory. /tmp works for any user.
       vars:
         ansible_remote_tmp: /tmp
       block:
@@ -275,8 +245,6 @@
             path: "{{ lab_cold_mount }}"
             state: unmounted
 
-    # Backrest needs the id of a repository it must not initialize itself.
-    # Written on the control machine, in gitignored lab/.state.
     - name: Create the lab state directory on the control machine
       ansible.builtin.file:
         path: "{{ inventory_dir }}/.state"

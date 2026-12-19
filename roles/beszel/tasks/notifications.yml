@@ -1,8 +1,4 @@
 ---
-# Hub only. Writes where the hub user's alerts go: the "emails" and
-# "webhooks" lists of its notification settings. Other settings of the user
-# (chart time and so on) stay as they are.
-
 - name: Require the ntfy topic for ntfy alerts
   ansible.builtin.assert:
     that:
@@ -21,7 +17,6 @@
   register: beszel_notify_user
   no_log: true
 
-# The hub creates the record with the user.
 - name: Read the user's notification settings
   ansible.builtin.uri:
     url: "{{ beszel_api_url }}/api/collections/user_settings/records"
@@ -31,7 +26,6 @@
   failed_when: beszel_notify_settings.json['items'] | default([]) | length != 1
   no_log: true
 
-# The webhook URL holds the ntfy topic and token.
 - name: Write where alerts go
   ansible.builtin.uri:
     url: "{{ beszel_api_url }}/api/collections/user_settings/records/{{ beszel_notify_record.id }}"
