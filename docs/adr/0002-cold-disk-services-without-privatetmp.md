@@ -13,12 +13,10 @@ Backrest itself keeps `PrivateTmp`: mounts made in the host's namespace propagat
 isolated service, but not the other way. So Backrest sees the cold disk the orchestrator
 run mounts on the host.
 
-A test in the lab on systemd 255 showed how quietly this fails: test units with
-`PrivateTmp` that mounted and unmounted the disk finished successfully, while nothing
-changed on the host.
-
-Verified in the lab (systemd 255, December 2026): with `PrivateTmp` on either service,
-`make lab-verify` fails.
+Verified in the lab (systemd 255, December 2026), and it fails quietly: test units with
+`PrivateTmp` that mounted and unmounted the disk finished successfully while nothing
+changed on the host. Only the end-to-end checks notice: with `PrivateTmp` on either
+service, `make lab-verify` fails.
 
 - **On the orchestrator run:** the weekly-c backup fails, as Backrest finds no repository
   on the empty mountpoint, and the check "Wait for the orchestrator run to hand the cold
