@@ -1,6 +1,4 @@
 ---
-# Runs after the roles that create the job users (backrest, backup_server).
-
 - name: Check the service checks
   ansible.builtin.assert:
     that:
@@ -48,7 +46,6 @@
     cache_valid_time: 3600
   tags: [notify]
 
-# 0711: users reach their own file by name but cannot list the others.
 - name: Create the notify-job config directory
   ansible.builtin.file:
     path: "{{ notify_config_dir }}"
@@ -58,8 +55,6 @@
     mode: "0711"
   tags: [notify]
 
-# Holds the Healthchecks ping key:
-# no_log also hides --diff.
 - name: Write the notify-job config of each user
   ansible.builtin.template:
     src: notify.conf.j2
@@ -71,8 +66,6 @@
   no_log: true
   tags: [notify]
 
-# A user taken off the list (or the checks turned off) must not keep a
-# file with the ping key.
 - name: Find the notify-job config files
   ansible.builtin.find:
     paths: "{{ notify_config_dir }}"
@@ -99,8 +92,6 @@
     mode: "0755"
   tags: [notify]
 
-# --- checks: heartbeat and service checks ----------------------------------
-
 - name: Install notify-check
   ansible.builtin.template:
     src: notify-check.sh.j2
@@ -111,7 +102,6 @@
   when: notify_check_enabled | bool
   tags: [notify]
 
-# Read by notify-check, which runs as notify_check_user: root-owned, readable.
 - name: Install the Netbird status helper of notify-check
   ansible.builtin.copy:
     src: notify-check-netbird.py
@@ -126,7 +116,6 @@
   ansible.builtin.copy:
     dest: /etc/systemd/system/notify-check.service
     content: |
-      # Managed by Ansible - heartbeat and service checks, see notify-check.
       [Unit]
       Description=Heartbeat and service checks, reported to Healthchecks
       Wants=network-online.target
@@ -137,7 +126,6 @@
       User={{ notify_check_user }}
       Group={{ notify_check_user }}
       ExecStart=/usr/local/bin/notify-check
-      # It needs the network, the Netbird socket and its config file, nothing else.
       NoNewPrivileges=true
       CapabilityBoundingSet=
       ProtectSystem=strict
@@ -159,7 +147,6 @@
   ansible.builtin.copy:
     dest: /etc/systemd/system/notify-check.timer
     content: |
-      # Managed by Ansible.
       [Unit]
       Description=Heartbeat and service checks every {{ notify_check_interval }}
 
@@ -188,8 +175,6 @@
   when: notify_check_enabled | bool
   tags: [notify]
 
-# Turned off: stop the pings, or Healthchecks keeps seeing a host that is
-# no longer watched as up.
 - name: Look for a check timer from an earlier run
   ansible.builtin.stat:
     path: /etc/systemd/system/notify-check.timer

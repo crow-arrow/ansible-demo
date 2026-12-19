@@ -7,7 +7,6 @@
     fail_msg: "rest-server {{ backup_server_version }} is pinned for x86_64 and aarch64. This host is {{ ansible_facts['architecture'] }}."
   tags: [backup_server]
 
-# The loops below run over names only: hashes and passwords never reach the output.
 - name: Require at least one client user
   ansible.builtin.assert:
     that:
@@ -77,7 +76,6 @@
     that:
       - backup_server_mount_check.rc == 0
     fail_msg: "{{ backup_server_mount }} is not a mount point. Attach the backup disk or set backup_server_disk."
-  # In check mode a disk listed in backup_server_disk is not really mounted.
   when: not (ansible_check_mode and backup_server_disk | length > 0)
   tags: [backup_server]
 
@@ -143,7 +141,6 @@
     mode: "0750"
   tags: [backup_server]
 
-# rest-server reloads the file when it changes: no restart needed.
 - name: Write the client password hashes
   ansible.builtin.template:
     src: htpasswd.j2
@@ -175,8 +172,6 @@
 - name: Apply service restarts
   ansible.builtin.meta: flush_handlers
   tags: [backup_server]
-
-# --- maintenance -----------------------------------------------------------
 
 - name: Write the repository password files
   ansible.builtin.copy:
@@ -228,7 +223,6 @@
     state: stopped
   loop: [prune, check]
   when: not (backup_server_maintenance_enabled | bool)
-  # The units do not exist when maintenance was never enabled.
   failed_when: false
   tags: [backup_server]
 

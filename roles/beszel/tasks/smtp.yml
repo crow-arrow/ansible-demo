@@ -1,7 +1,4 @@
 ---
-# Hub only. The marker file holds the last settings sent: the hub is patched
-# only when they change, so a second run reports nothing.
-
 - name: Require the SMTP server and sender
   ansible.builtin.assert:
     that:
@@ -21,8 +18,6 @@
   register: beszel_smtp_marker
   no_log: true
 
-# The superuser has the hub login from the first boot (USER_EMAIL/PASSWORD).
-# Not a handler: the rescue below must undo the marker when this fails.
 - name: Apply the SMTP settings to the hub # noqa: no-handler
   when: beszel_smtp_marker.changed
   block:
@@ -48,7 +43,6 @@
       changed_when: true
       no_log: true
   rescue:
-    # Without this the next run would see an unchanged marker and skip it.
     - name: Forget the marker so the next run tries again
       ansible.builtin.file:
         path: "{{ beszel_smtp_state_file }}"

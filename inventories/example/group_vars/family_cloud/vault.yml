@@ -1,21 +1,14 @@
 ---
-# Placeholders. In your copy, replace them and encrypt:
-#   ansible-vault encrypt inventories/prod/group_vars/family_cloud/vault.yml
 vault_admin_password: "replace-me-at-least-12-chars"
 vault_restic_password: "replace-me"
 vault_restic_remote_password: "replace-me"
-# Plaintext of the hash in backup_server/vault.yml.
 vault_backup_server_family_cloud_password: "replace-me"
-# base64(bcrypt) - see roles/backrest/defaults/main.yml for the one-liner.
 vault_backrest_password_bcrypt: "replace-me"
-vault_backrest_api_password: "replace-me"   # plaintext of the hash above
+vault_backrest_api_password: "replace-me"
 vault_beszel_user_email: "admin@example.com"
 vault_beszel_user_password: "replace-me-at-least-12-chars"
-# ntfy topic URL for the hub's alerts: the topic name works like a password.
 vault_beszel_ntfy_url: "https://ntfy.sh/replace-me"
-# Only for email alerts from the hub.
 vault_beszel_smtp_password: "replace-me"
 vault_amneziawg_ui_password: "replace-me-at-least-12-chars"
 vault_netbird_setup_key: "replace-me"
-# Letters and digits only, at least 16.
 vault_immich_db_password: "replace-me"

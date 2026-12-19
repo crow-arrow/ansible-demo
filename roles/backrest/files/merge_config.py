@@ -17,8 +17,6 @@ import pwd
 
 
 def is_default(item):
-    # Backrest writes its config as protobuf JSON, which leaves out default
-    # values: false, 0, "" and empty lists or objects. Treat them as absent.
     if item is None or item is False or item in ("", {}, []):
         return True
     return isinstance(item, (int, float)) and not isinstance(item, bool) and item == 0
@@ -31,8 +29,6 @@ def norm(value):
             item = norm(value[key])
             if is_default(item):
                 continue
-            # Backrest sorts environment variables when it saves the config.
-            # Their order means nothing.
             if key == "env" and isinstance(item, list):
                 item = sorted(item, key=str)
             cleaned[key] = item
@@ -43,9 +39,6 @@ def norm(value):
 
 
 def norm_section(key, value):
-    # Backrest may reorder repos and plans when it saves the config (for
-    # example after it initializes a repository). Their order means nothing,
-    # so compare them by id.
     value = norm(value)
     if is_default(value):
         return None
@@ -62,9 +55,6 @@ def load(path):
 
 
 def fill_guids(desired, current):
-    # A stored entry with both guid and autoInitialize was written by an older
-    # version of this script, which invented a random guid. Backrest never
-    # stores that pair, so such a guid is not trusted and is dropped.
     existing = {
         repo.get("id"): repo.get("guid")
         for repo in current.get("repos", [])

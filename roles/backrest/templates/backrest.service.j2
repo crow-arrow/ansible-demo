@@ -2,8 +2,6 @@
 Description=Backrest
 After=network-online.target
 Wants=network-online.target
-# No mount conditions: Backrest runs all the time (nightly plans to remote
-# repositories). Cold-storage disks are mounted by the orchestrator only.
 
 [Service]
 Type=simple
@@ -16,14 +14,8 @@ Environment="BACKREST_DATA={{ backrest_data_dir }}"
 Environment="BACKREST_PORT={{ backrest_bind }}"
 Environment="TZ={{ backrest_timezone }}"
 ExecStart={{ backrest_bin }}
-# A backup must read every file, whoever owns it. This capability lets
-# Backrest and the restic it runs read any file and list any directory,
-# but not write, change owners or do anything else root can.
 AmbientCapabilities=CAP_DAC_READ_SEARCH
 CapabilityBoundingSet=CAP_DAC_READ_SEARCH
-# restic writes temporary pack files during a backup: into a private /tmp,
-# not the one every user shares. Mounts made later on the host (disk C by the
-# orchestrator) still reach the service: systemd propagates them inward.
 PrivateTmp=true
 Restart=on-failure
 RestartSec=5

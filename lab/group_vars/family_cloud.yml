@@ -1,9 +1,6 @@
 ---
 # TEST VALUES for the lab VM "family-cloud". Shared lab settings: lab.yml.
 
-# --- ufw ----------------------------------------------------------------
-# The notification sink (lab only). Docker-published ports (Immich, Beszel)
-# bypass ufw and are limited by their bind address instead.
 ufw_rules:
   - rule: allow
     port: "{{ lab_sink_http_port }}"
@@ -21,50 +18,42 @@ ufw_rules:
     from_ip: 172.16.0.0/12
     comment: "lab sink: alert emails from the Beszel hub container"
 
-# --- amneziawg ----------------------------------------------------------
 amneziawg_enabled: false
 
-# --- data disk -----------------------------------------------------------
-# Disk A: the original data (photos). In production it is attached before
-# Ansible runs; in the lab lab/prepare.yml makes it a loop device with this
-# fixed UUID and mounts it.
+disk_a_path: /mnt/data
+disk_a_uuid: 00000000-0000-0000-0000-00000000000a
+disk_c_path: /mnt/backup-c
+disk_c_uuid: 00000000-0000-0000-0000-00000000000c
+backup_excludes:
+  - "{{ disk_a_path }}/lost+found"
+  - "{{ disk_a_path }}/immich/backups/*.tmp"
+
 lab_data_disk:
-  src: "UUID=00000000-0000-0000-0000-00000000000a"
-  path: /mnt/data
+  src: "UUID={{ disk_a_uuid }}"
+  path: "{{ disk_a_path }}"
   fstype: ext4
   opts: "defaults,nofail"
 
-# --- immich -------------------------------------------------------------
-# Test value: letters and digits only, as Immich requires.
 immich_db_password: "labtestdbpassword"
-immich_upload_location: /mnt/data/immich
-# The VM address stands in for the Netbird IP.
+immich_upload_location: "{{ disk_a_path }}/immich"
 immich_bind: "{{ ansible_host }}"
 immich_timezone: "{{ base_timezone }}"
-# Face recognition needs more memory than the lab VM has.
 immich_machine_learning_enabled: false
 
-# --- backrest -----------------------------------------------------------
-# Same zone as Immich: nightly-b starts after its database dump at 02:00.
 backrest_timezone: "{{ base_timezone }}"
 backrest_notify_command: /usr/local/bin/notify-job
-# Disk C: a loop device made by lab/prepare.yml, ext4 with this fixed lab UUID.
-# noauto: offline except while the orchestrator runs weekly-c.
 backrest_fstab_mounts:
-  - src: "UUID=00000000-0000-0000-0000-00000000000c"
-    path: /mnt/backup-c
+  - src: "UUID={{ disk_c_uuid }}"
+    path: "{{ disk_c_path }}"
     fstype: ext4
     opts: "noauto"
-# /mnt/data too: without disk A a backup would save an empty directory.
 backrest_required_mounts:
-  - /mnt/data
-  - /mnt/backup-c
-# base64 of a bcrypt hash of lab_test_password.
+  - "{{ disk_a_path }}"
+  - "{{ disk_c_path }}"
 backrest_users:
   - name: admin
     password_bcrypt: "JDJiJDEyJG8zLklMVE5JajUxODlKcC95dThVNU83R1FwcWVoYWJLbjU1U0FweGVsM1IvWExVbjlrSG1p"
 backrest_repos:
-  # Disk B on the VM "backup", through rest-server (append-only).
   - id: remote-b
     uri: "rest:http://{{ hostvars[lab_backup_host].ansible_host }}:8000/family-cloud/"
     password: "{{ lab_test_password }}"
@@ -72,10 +61,8 @@ backrest_repos:
       - "RESTIC_REST_USERNAME=family-cloud"
       - "RESTIC_REST_PASSWORD={{ lab_test_password }}"
     auto_initialize: true
-  # Disk C. Never auto-initialized: lab/prepare.yml creates the repository
-  # and saves its id in lab/.state (gitignored).
   - id: cold-c
-    uri: /mnt/backup-c/restic
+    uri: "{{ disk_c_path }}/restic"
     password: "{{ lab_test_password }}"
     auto_initialize: false
     guid: "{{ lookup('ansible.builtin.file', inventory_dir ~ '/.state/cold-c.guid', errors='ignore') | default('', true) | trim }}"
@@ -83,52 +70,38 @@ backrest_plans:
   - id: nightly-b
     repo: remote-b
     paths:
-      - /mnt/data
-    schedule: "30 2 * * *"   # after Immich's database dump at 02:00
-    # Append-only: this host cannot delete snapshots. Retention runs on "backup".
+      - "{{ disk_a_path }}"
+    schedule: "30 2 * * *"
     keep_all: true
-    # fsck's recovery folder: root-only and of no use in a restore. A dump
-    # Immich is still writing: only finished dumps count.
-    excludes:
-      - /mnt/data/lost+found
-      - /mnt/data/immich/backups/*.tmp
-    # High enough not to slow the lab: here it only proves restic takes the flag.
+    excludes: "{{ backup_excludes }}"
     backup_flags:
       - "--one-file-system"
       - "--limit-upload=51200"
   - id: weekly-c
     repo: cold-c
     paths:
-      - /mnt/data
-    schedule_enabled: false # only the orchestrator runs it
+      - "{{ disk_a_path }}"
+    schedule_enabled: false
     keep_all: false
     forget_daily: 7
     forget_weekly: 4
     forget_monthly: 12
     forget_yearly: 0
-    excludes:
-      - /mnt/data/lost+found
-      - /mnt/data/immich/backups/*.tmp
+    excludes: "{{ backup_excludes }}"
     backup_flags:
       - "--one-file-system"
 backrest_orchestrator_enabled: true
 backrest_orchestrator_plan: weekly-c
 backrest_orchestrator_api_password: "{{ lab_test_password }}"
-# The timer is installed and active, but due far in the future: lab/verify.yml
-# starts the service itself, and a run of its own would clash with the tests.
 backrest_orchestrator_timer_enabled: true
 backrest_orchestrator_on_calendar: "2099-01-01 00:00:00"
+backrest_orchestrator_handoff_command: ["{{ restore_drill_script }}", --after-backup]
 
-# --- beszel -------------------------------------------------------------
-# The VM address stands in for the Netbird IP: the agent on "backup"
-# connects to the hub here. Reachable only inside the Multipass network.
 beszel_hub_bind: "{{ ansible_host }}"
 beszel_user_email: "admin@example.com"
 beszel_user_password: "{{ lab_test_password }}"
 beszel_agent_extra_filesystems:
-  - { src: /mnt/data, name: disk-a }
-# Hub alerts go to the sink, on both channels so the lab tests both. Plain
-# SMTP without login: the sink speaks neither TLS nor AUTH.
+  - { src: "{{ disk_a_path }}", name: disk-a }
 beszel_alert_channels: [ntfy, email]
 beszel_ntfy_url: "http://{{ lab_sink_address }}:{{ lab_sink_http_port }}/ntfy/lab"
 beszel_alert_email: "admin@example.com"
@@ -137,13 +110,7 @@ beszel_smtp_port: "{{ lab_sink_smtp_port }}"
 beszel_smtp_security: none
 beszel_smtp_sender_address: "lab@example.com"
 
-# --- notify -------------------------------------------------------------
-# root: orchestrator and restore drill. backup: Backrest's plan hooks.
 notify_users: [root, backup]
-# Checked every 5 minutes by notify-check, next to the heartbeat. Each name is
-# a Healthchecks check.
-# Lab: no Netbird, so the services answer on the VM address and the
-# Netbird client is not checked.
 notify_service_checks:
   - name: immich
     url: "http://{{ immich_bind }}:{{ immich_port }}/api/server/ping"
@@ -153,14 +120,6 @@ notify_service_checks:
     url: "http://{{ beszel_hub_bind }}:{{ beszel_hub_port }}/api/health"
     netbird: false
 
-# --- restore drill --------------------------------------------------------
-# The lab reads all data, and restores a few random files of the snapshot:
-# a sample, not every file (0), so the random pick runs as in production.
-# lab/verify.yml uploads photos to Immich before the backups, so the dump
-# must hold some.
 restore_drill_sample_percent: 100
 restore_drill_sample_files: 5
 restore_drill_min_assets: 1
-# As for the orchestrator: the timer is installed and active, but due far in
-# the future. make lab-verify starts the drill itself (restore-drill.yml).
-restore_drill_on_calendar: "2099-01-01 00:00:00"

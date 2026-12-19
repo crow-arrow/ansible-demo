@@ -1,4 +1,3 @@
-# Managed by Ansible
 [Unit]
 Description=Beszel agent
 Wants=network-online.target
@@ -16,7 +15,6 @@ Restart=on-failure
 RestartSec=5
 StateDirectory=beszel-agent
 
-# Sandboxing, as in the upstream installer, plus no new privileges.
 NoNewPrivileges=yes
 KeyringMode=private
 LockPersonality=yes

@@ -1,4 +1,3 @@
-# Managed by Ansible
 [Unit]
 Description=Backrest cold-storage orchestrator (plan {{ backrest_orchestrator_plan }})
 Wants=network-online.target
@@ -8,9 +7,4 @@ After=network-online.target backrest.service
 Type=oneshot
 ExecStart={{ backrest_orchestrator_script }}
 TimeoutStartSec={{ backrest_orchestrator_timeout }}
-# The cleanup after a stop unmounts with retries and reports: more than the
-# default 90 seconds before SIGKILL.
 TimeoutStopSec=10min
-# No PrivateTmp, ProtectSystem or other namespacing: they give the service its
-# own mount namespace, and the disk it mounts there would stay invisible to
-# Backrest, which runs in the host's.

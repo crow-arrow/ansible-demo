@@ -1,15 +1,4 @@
 #!/bin/bash
-# Managed by Ansible - restore drill, run by restore-drill.service: once a
-# month from restore-drill.timer, or now from restore-drill.yml.
-# For every repository, one after another:
-#   1. restic check                           structure of the repository
-#   2. restic check --read-data-subset=P%     a random share of the data
-#   3. restore files of the latest snapshot and compare them with the
-#      originals (only originals unchanged since the snapshot are compared)
-#   4. load the newest Immich database dump of that snapshot into a
-#      throwaway postgres and count the photos
-# A cold-storage disk is mounted for its turn under the orchestrator's lock
-# and unmounted again. The result goes to notify-job as "restore-drill".
 set -euo pipefail
 
 TMP_PARENT={{ restore_drill_tmp_dir | quote }}
@@ -21,17 +10,19 @@ SAMPLE_FILES={{ restore_drill_sample_files | int }}
 DUMP_DIR={{ restore_drill_immich_dump_dir | quote }}
 MIN_ASSETS={{ restore_drill_min_assets | int }}
 NOTIFY={{ restore_drill_notify_command | quote }}
-# JSON and file work: roles/restore_drill/files/restore-drill.py
+STAMP={{ (restore_drill_state_dir ~ '/last-pass') | quote }}
+INTERVAL_DAYS={{ restore_drill_interval_days | int }}
 HELPER=(python3 -I {{ restore_drill_helper | quote }})
 PG=restore-drill-postgres
+EXIT_NOT_DUE=75
 
 REPO_IDS=({% for repo in restore_drill_repo_list %} {{ repo.id | quote }}{% endfor %} )
 REPO_URIS=({% for repo in restore_drill_repo_list %} {{ repo.uri | quote }}{% endfor %} )
-# Mountpoint of the cold-storage disk of each repository, "" when always online.
 REPO_MOUNTS=({% for repo in restore_drill_repo_list %} {{ repo.mount | quote if repo.mount else "''" }}{% endfor %} )
+COLD_MOUNTS=({% for mount in restore_drill_repo_list | map(attribute='mount') | select | unique %} {{ mount | quote }}{% endfor %} )
 
 FAILURE=""
-MOUNTED=""
+LOCKED=""
 WORK=""
 LOADED=()
 
@@ -43,23 +34,35 @@ die() {
 
 log() { echo "=== $(date -Is) $* ==="; }
 
-# notify <start|success|fail> [message]: best effort, never fails the drill.
 notify() {
   [[ -n "$NOTIFY" ]] || return 0
   "$NOTIFY" restore-drill "$@" || echo "WARNING: restore-drill: notification not delivered" >&2
 }
 
+release_disks() {
+  local mnt rc=0
+  for mnt in "${COLD_MOUNTS[@]}"; do
+    mountpoint -q "$mnt" || continue
+    if [[ -z "$LOCKED" ]]; then
+      exec 9>"$LOCK"
+      flock -n 9 || continue
+      LOCKED=1
+    fi
+    if ! umount "$mnt"; then
+      FAILURE="failed to unmount $mnt, the disk is still online"
+      echo "ERROR: restore-drill: ${FAILURE}" >&2
+      rc=1
+    fi
+  done
+  return "$rc"
+}
+
 cleanup() {
   local status=$?
-  # A second signal must not cut the cleanup short.
   trap '' TERM INT HUP
   docker rm -f "$PG" >/dev/null 2>&1 || true
   [[ -z "$WORK" ]] || rm -rf -- "$WORK"
-  if [[ -n "$MOUNTED" ]] && ! umount "$MOUNTED"; then
-    FAILURE="failed to unmount $MOUNTED, the disk is still online"
-    echo "ERROR: restore-drill: ${FAILURE}" >&2
-    status=1
-  fi
+  release_disks || status=1
   if [[ "$status" -eq 0 ]]; then
     notify success
   else
@@ -68,8 +71,6 @@ cleanup() {
   exit "$status"
 }
 
-# Repository password and credentials: KEY=VALUE lines, exported for restic
-# only. They never appear on a command line.
 load_env() {
   local line
   while IFS= read -r line; do
@@ -87,26 +88,16 @@ unload_env() {
   LOADED=()
 }
 
-# Picks the files to restore from 'restic ls --json' and writes:
-#   <dir>/include  one path per line (empty: the whole data path)
-#   <dir>/files    the snapshot's metadata of every picked file (JSON)
-#   <dir>/dump     path of the newest Immich dump, or nothing
 pick_files() {
   "${HELPER[@]}" pick "$1" "$SAMPLE_FILES" "$DUMP_DIR"
 }
 
-# Compares every restored file with its original on the data disk. An
-# original that changed or disappeared since the snapshot is skipped.
 compare_files() {
   "${HELPER[@]}" compare "$1"
 }
 
-# Loads the dump into a postgres of the Immich image, without network, and
-# counts the photos that are not in the trash.
 check_dump() {
   local dump=$1 image env user db assets
-  # Docker's Go templates are kept away from Jinja with inline raw blocks:
-  # a raw block on its own line would eat the newline after it.
   image=$(docker inspect --format '{% raw %}{{.Config.Image}}{% endraw %}' immich_postgres) \
     || die "the immich_postgres container is missing: is Immich deployed?"
   env=$(docker inspect --format '{% raw %}{{range .Config.Env}}{{println .}}{{end}}{% endraw %}' immich_postgres)
@@ -118,11 +109,7 @@ check_dump() {
   docker run -d --name "$PG" --network none \
     -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_USER="$user" -e POSTGRES_DB="$db" \
     "$image" >/dev/null
-  # The entrypoint starts postgres once to initialize and then again for real:
-  # wait for the end of the first start before connecting.
   for _ in $(seq 1 90); do
-    # Not a pipe: grep -q stops at the first match, docker logs then dies of
-    # SIGPIPE, and pipefail would turn the match into a failure.
     if grep -q 'PostgreSQL init process complete' < <(docker logs "$PG" 2>&1) \
         && docker exec "$PG" pg_isready -q -U "$user" -d "$db"; then
       break
@@ -160,7 +147,6 @@ drill_repo() {
   restic -r "$URI" --no-cache ls --json --recursive "$snapshot" "$DATA_PATH" >"$dir/ls.json" \
     || die "${ID}: cannot list the files of the snapshot"
   pick_files "$dir" || die "${ID}: cannot pick the files to restore"
-  # An empty list means every file: restore the whole data path.
   local -a include=(--include "$DATA_PATH")
   if [[ -s "$dir/include" ]]; then
     include=()
@@ -181,17 +167,22 @@ drill_repo() {
   rm -rf "$dir"
 }
 
+if [[ "${1:-}" == "--after-backup" ]]; then
+  if [[ -n "$(find "$STAMP" -mtime "-${INTERVAL_DAYS}" 2>/dev/null)" ]]; then
+    echo "restore drill not due: passed on $(date -r "$STAMP" -I), every ${INTERVAL_DAYS} days"
+    exit "$EXIT_NOT_DUE"
+  fi
+  systemctl start --no-block restore-drill.service
+  echo "restore drill due: restore-drill.service started"
+  exit 0
+fi
+
 [[ "$(id -u)" -eq 0 ]] || die "run as root"
 trap cleanup EXIT
-# A signal ends the run through cleanup too: the time limit (SIGTERM from
-# timeout), Ctrl-C, or a lost SSH session (SIGHUP). Bash runs the trap once the
-# command it waits for has stopped; timeout signals that command as well.
 trap 'FAILURE="stopped by SIGTERM (time limit?)"; exit 143' TERM
 trap 'FAILURE="stopped by SIGINT"; exit 130' INT
 trap 'FAILURE="stopped by SIGHUP (connection lost?)"; exit 129' HUP
 notify start
-# A new directory, 0700 and owned by root: restored photos and the database
-# dump stay out of other users' reach.
 WORK=$(mktemp -d "${TMP_PARENT}/restore-drill.XXXXXX") \
   || die "cannot create a work directory in ${TMP_PARENT}"
 
@@ -201,14 +192,13 @@ for i in "${!REPO_IDS[@]}"; do
   MOUNT=${REPO_MOUNTS[$i]}
 
   if [[ -n "$MOUNT" ]]; then
-    # Waits while the orchestrator has the disk: never two sessions on it.
     exec 9>"$LOCK"
     flock -w 7200 9 || die "${ID}: the cold-storage disk stayed busy for 2 hours"
-    if ! mountpoint -q "$MOUNT"; then
-      if ! mount "$MOUNT" || ! mountpoint -q "$MOUNT"; then
-        die "${ID}: failed to mount $MOUNT - is the disk attached?"
-      fi
-      MOUNTED=$MOUNT
+    LOCKED=1
+    if mountpoint -q "$MOUNT"; then
+      log "${ID}: ${MOUNT} is already mounted (handed over by weekly-c)"
+    elif ! mount "$MOUNT" || ! mountpoint -q "$MOUNT"; then
+      die "${ID}: failed to mount $MOUNT - is the disk attached?"
     fi
   fi
 
@@ -216,12 +206,13 @@ for i in "${!REPO_IDS[@]}"; do
   drill_repo
   unload_env
 
-  if [[ -n "$MOUNTED" ]]; then
-    umount "$MOUNTED" || die "failed to unmount $MOUNTED, the disk is still online"
-    MOUNTED=""
+  if [[ -n "$MOUNT" ]]; then
+    umount "$MOUNT" || die "failed to unmount $MOUNT, the disk is still online"
+    exec 9>&-
+    LOCKED=""
   fi
-  [[ -z "$MOUNT" ]] || exec 9>&-
   log "${ID}: OK"
 done
 
+touch "$STAMP"
 log "restore drill passed for: ${REPO_IDS[*]}"

@@ -1,5 +1,4 @@
 ---
-# Fixed by the role. The settings the hub gets through PATCH /api/settings.
 beszel_smtp_settings: >-
   {{ {'meta': {'senderName': beszel_smtp_sender_name,
                'senderAddress': beszel_smtp_sender_address},
@@ -11,17 +10,12 @@ beszel_smtp_settings: >-
                'tls': beszel_smtp_security == 'tls',
                'authMethod': 'PLAIN'}} }}
 
-# ntfy topic URL in Shoutrrr form, the form the hub takes:
-#   https://ntfy.sh/topic -> ntfy://ntfy.sh/topic?priority=4
-# disabletls=yes for an http:// topic, token= for a protected one.
 beszel_ntfy_shoutrrr_url: >-
   {{ 'ntfy://' ~ (beszel_ntfy_url | urlsplit('netloc')) ~ (beszel_ntfy_url | urlsplit('path'))
      ~ '?priority=' ~ (beszel_ntfy_priority | int)
      ~ ('&disabletls=yes' if (beszel_ntfy_url | urlsplit('scheme')) == 'http' else '')
      ~ (('&token=' ~ (beszel_ntfy_token | urlencode)) if beszel_ntfy_token | length > 0 else '') }}
 
-# Where the hub user's alerts go: the "emails" and "webhooks" lists of its
-# notification settings.
 beszel_alert_targets:
   emails: "{{ [beszel_alert_email] if 'email' in beszel_alert_channels and beszel_alert_email | length > 0 else [] }}"
   webhooks: "{{ [beszel_ntfy_shoutrrr_url] if 'ntfy' in beszel_alert_channels and beszel_ntfy_url | length > 0 else [] }}"

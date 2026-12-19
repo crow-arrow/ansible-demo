@@ -19,8 +19,6 @@
     name: "{{ base_timezone }}"
   tags: [base]
 
-# --- Admin user -------------------------------------------------------------
-
 - name: Resolve the admin public key
   ansible.builtin.set_fact:
     base_admin_pubkey_resolved: >-
@@ -45,8 +43,6 @@
       - base_admin_password is not search('(?i)replace-me')
       - base_admin_password_salt is match('^[./A-Za-z0-9]{16}$')
       - base_admin_password_salt is not search('(?i)changeme')
-    # The example inventory's placeholders pass the format checks: they are
-    # public, so they are refused by name.
     fail_msg: >-
       Set vault_admin_password (12+ chars, not the example's replace-me) and your
       own 16-char base_admin_password_salt (openssl rand -base64 12 | tr + .),
@@ -93,8 +89,6 @@
   when: not (base_sudo_nopasswd | bool)
   tags: [base, user]
 
-# --- SSH --------------------------------------------------------------------
-
 - name: Harden sshd
   ansible.builtin.template:
     src: sshd.conf.j2
@@ -105,8 +99,6 @@
     validate: "/usr/sbin/sshd -t -f %s"
   notify: Restart sshd
   tags: [base, ssh]
-
-# --- Kernel -----------------------------------------------------------------
 
 - name: Apply sysctl hardening
   ansible.posix.sysctl:
@@ -119,8 +111,6 @@
     label: "{{ item.key }}"
   tags: [base, sysctl]
 
-# --- Updates ----------------------------------------------------------------
-
 - name: Configure unattended upgrades
   ansible.builtin.template:
     src: "{{ item }}.j2"
@@ -132,8 +122,6 @@
     - 20auto-upgrades
     - 50unattended-upgrades
   tags: [base, updates]
-
-# --- fail2ban ---------------------------------------------------------------
 
 - name: Configure fail2ban
   ansible.builtin.template:

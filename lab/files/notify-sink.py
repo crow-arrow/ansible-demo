@@ -32,10 +32,8 @@ class HttpHandler(BaseHTTPRequestHandler):
     def _handle(self):
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length).decode("utf-8", "replace") if length else ""
-        # http.server reads headers as Latin-1; clients send UTF-8.
         title = self.headers.get("Title", "").encode("latin-1", "replace").decode("utf-8", "replace")
         priority = self.headers.get("Priority", "")
-        # ntfy's JSON form (Beszel sends it): title and priority in the body.
         try:
             message = json.loads(body) if body.startswith("{") else None
         except ValueError:
@@ -51,7 +49,6 @@ class HttpHandler(BaseHTTPRequestHandler):
             "priority": priority,
             "body": body[:2000],
         })
-        # ntfy answers with the message as JSON; clients may parse it.
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
@@ -95,8 +92,6 @@ class SmtpHandler(socketserver.StreamRequestHandler):
                         break
                     lines.append(line.rstrip("\r\n"))
                 subject = next((l[8:].strip() for l in lines if l.lower().startswith("subject:")), "")
-                # Mail clients send non-ASCII subjects encoded (RFC 2047,
-                # "=?UTF-8?q?...?="). Log the readable text.
                 subject = str(make_header(decode_header(subject)))
                 record({"kind": "smtp", "to": rcpt, "subject": subject})
                 self.reply("250 OK")

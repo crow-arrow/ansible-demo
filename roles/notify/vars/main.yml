@@ -1,5 +1,3 @@
 ---
-# The timer runs when there is anything to check.
 notify_check_enabled: "{{ notify_heartbeat_enabled | bool or notify_service_checks | length > 0 }}"
-# Users that get a config file: notify_users, plus the check user.
 notify_config_users: "{{ notify_users | union([notify_check_user] if notify_check_enabled | bool else []) }}"

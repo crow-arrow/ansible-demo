@@ -58,8 +58,6 @@
 {% for hook in repo.hooks | default([]) %}
         {
           "conditions": {{ hook.conditions | to_json }},
-{#   ON_ERROR_IGNORE is the protobuf default: Backrest leaves it out when it
-      saves the config, so writing it would show as drift on every run. #}
 {%     if hook.on_error | default('ON_ERROR_FATAL') != 'ON_ERROR_IGNORE' %}
           "onError": {{ hook.on_error | default('ON_ERROR_FATAL') | to_json }},
 {%     endif %}
@@ -128,8 +126,6 @@
 {% for hook in plan.hooks | default([]) + notify_hooks %}
         {
           "conditions": {{ hook.conditions | to_json }},
-{#   ON_ERROR_IGNORE is the protobuf default: Backrest leaves it out when it
-      saves the config, so writing it would show as drift on every run. #}
 {%     if hook.on_error | default('ON_ERROR_FATAL') != 'ON_ERROR_IGNORE' %}
           "onError": {{ hook.on_error | default('ON_ERROR_FATAL') | to_json }},
 {%     endif %}

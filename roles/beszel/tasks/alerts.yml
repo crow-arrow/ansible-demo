@@ -1,7 +1,4 @@
 ---
-# Runs on every agent host, against the hub (beszel_hub_host). Only alerts
-# that are missing or differ from beszel_alerts are written.
-
 - name: Log in to the hub as user
   delegate_to: "{{ beszel_hub_host | default(inventory_hostname, true) }}"
   ansible.builtin.uri:
@@ -14,7 +11,6 @@
   register: beszel_alerts_user
   no_log: true
 
-# Only the superuser can list alerts.
 - name: Log in to the hub as superuser
   delegate_to: "{{ beszel_hub_host | default(inventory_hostname, true) }}"
   ansible.builtin.uri:
@@ -27,7 +23,6 @@
   register: beszel_alerts_superuser
   no_log: true
 
-# A new agent needs a few seconds to connect and register.
 - name: Find this host's system on the hub
   delegate_to: "{{ beszel_hub_host | default(inventory_hostname, true) }}"
   ansible.builtin.uri:
@@ -67,13 +62,10 @@
       overwrite: true
     headers:
       Authorization: "{{ beszel_alerts_user.json.token }}"
-  # An alert equal in name, value and min is already there; every other one
-  # is missing or differs.
   loop: >-
     {{ beszel_alerts | community.general.keep_keys(target=['name', 'value', 'min'])
       | reject('in', beszel_alerts_current.json['items'] | default([])
       | community.general.keep_keys(target=['name', 'value', 'min']))
       | list }}
-  # The request carries the hub token: -v or a failure would print it.
   no_log: true
   changed_when: true

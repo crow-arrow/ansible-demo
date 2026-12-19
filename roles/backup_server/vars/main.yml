@@ -1,5 +1,4 @@
 ---
-# Fixed by the role, not meant to be overridden.
 backup_server_maintenance_units:
   - backup-server-maintenance@.service
   - backup-server-prune.timer

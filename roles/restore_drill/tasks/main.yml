@@ -1,6 +1,4 @@
 ---
-# Installs the drill: script, helper, credentials, service and monthly timer.
-# Run by family-cloud.yml; restore-drill.yml also starts it (tasks/run.yml).
 - name: Require known repositories
   ansible.builtin.assert:
     that:
@@ -23,7 +21,6 @@
     group: root
     mode: "0700"
 
-# Root-owned and run with "python3 -I" by the script, which runs as root.
 - name: Install the drill helper
   ansible.builtin.copy:
     src: restore-drill.py
@@ -32,8 +29,6 @@
     group: root
     mode: "0644"
 
-# The timer runs the drill without Ansible, so the credentials stay on the
-# host. Root only; the same passwords are already in Backrest's config here.
 - name: Create the credentials directory
   ansible.builtin.file:
     path: "{{ restore_drill_secrets_dir }}"
@@ -66,40 +61,22 @@
   loop: "{{ backrest_repos | selectattr('id', 'in', restore_drill_repos) }}"
   no_log: true
 
-- name: Check the drill schedule
-  ansible.builtin.command:
-    argv: [systemd-analyze, calendar, "{{ restore_drill_on_calendar }}"]
-  changed_when: false
-  check_mode: false
-  when: restore_drill_timer_enabled | bool
+- name: Create the drill state directory
+  ansible.builtin.file:
+    path: "{{ restore_drill_state_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
 
-# The service is also the way to start a drill by hand (restore-drill.yml,
-# or systemctl start restore-drill).
-- name: Install the drill service and timer
+- name: Install the drill service
   ansible.builtin.template:
-    src: "{{ item }}.j2"
-    dest: /etc/systemd/system/{{ item }}
+    src: restore-drill.service.j2
+    dest: /etc/systemd/system/restore-drill.service
     owner: root
     group: root
     mode: "0644"
-  loop:
-    - restore-drill.service
-    - restore-drill.timer
   notify: Reload systemd for the restore drill
 
-- name: Apply the drill units
+- name: Apply the drill unit
   ansible.builtin.meta: flush_handlers
-
-- name: Start the drill timer
-  ansible.builtin.systemd:
-    name: restore-drill.timer
-    state: started
-    enabled: true
-  when: restore_drill_timer_enabled | bool
-
-- name: Stop the drill timer when it is off
-  ansible.builtin.systemd:
-    name: restore-drill.timer
-    state: stopped
-    enabled: false
-  when: not restore_drill_timer_enabled | bool

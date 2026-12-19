@@ -1,14 +1,9 @@
 ---
-# Loops print their items with -v and on failure. Iterate over a copy of the
-# repository list without passwords so they never reach the output. env holds
-# credentials for remote repositories (RESTIC_REST_PASSWORD and the like).
 - name: Build a password-free view of the repositories
   ansible.builtin.set_fact:
     backrest_repos_public: "{{ backrest_repos | community.general.remove_keys(target=['password', 'env']) }}"
   tags: [backrest, backrest_orchestrator]
 
-# Repositories on a cold-storage disk. The disk is offline during a deploy,
-# so the tasks that inspect repository paths skip them.
 - name: Find the repositories on cold-storage disks
   ansible.builtin.set_fact:
     backrest_cold_repo_ids: >-
@@ -23,9 +18,6 @@
       {{ ids | unique }}
   tags: [backrest, backrest_orchestrator]
 
-# Backrest rejects a repository with neither guid nor auto-initialize. With
-# auto-initialize on, Backrest could create a new repository on the root
-# filesystem when the disk is missing, so cold repositories must already exist.
 - name: Require initialized repositories on cold-storage disks
   ansible.builtin.assert:
     quiet: true
@@ -43,7 +35,7 @@
 
 - name: Require repository and plan fields
   ansible.builtin.assert:
-    quiet: true   # loop item is printed in full otherwise; fail_msg still shows
+    quiet: true
     that:
       - item.id | default('') | length > 0
       - item.uri | default('') | length > 0
@@ -56,7 +48,7 @@
 
 - name: Require plan fields
   ansible.builtin.assert:
-    quiet: true   # loop item is printed in full otherwise; fail_msg still shows
+    quiet: true
     that:
       - item.id | default('') | length > 0
       - item.repo | default('') | length > 0
@@ -85,9 +77,6 @@
     fail_msg: "Backrest {{ backrest_version }} is pinned for x86_64 and aarch64. This host is {{ ansible_facts['architecture'] }}."
   tags: [backrest]
 
-# ansible.posix.mount warns when opts contains noauto while boot is true, and with
-# boot: false it always appends noauto. So noauto is taken out of opts and passed
-# as boot: false: the module adds it exactly once.
 - name: Ensure cold-storage disks stay in fstab with noauto
   ansible.posix.mount:
     src: "{{ item.src }}"

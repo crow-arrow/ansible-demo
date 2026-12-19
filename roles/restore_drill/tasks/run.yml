@@ -1,6 +1,4 @@
 ---
-# Runs the drill now, through its service as the timer does, and shows its
-# log. Used by restore-drill.yml after tasks/main.yml.
 - name: Skip the drill in check mode
   ansible.builtin.debug:
     msg: >-
@@ -11,32 +9,38 @@
 - name: Run the drill
   when: not ansible_check_mode
   block:
-    # A check: it mounts, restores and loads only temporarily and cleans up
-    # after itself, so it leaves the host as it found it. Starting a oneshot
-    # service waits until it ends; a drill the timer already started is
-    # joined, not run twice. At restore_drill_timeout systemd stops it with
-    # SIGTERM, on which the script still cleans up (disk C offline, failure
-    # reported).
-    - name: Restore, compare and load the database dump
-      ansible.builtin.systemd:
-        name: restore-drill.service
-        state: started
+    - name: Read the time the drill starts
+      ansible.builtin.command: date +%s.%N
+      register: restore_drill_since
       changed_when: false
-      failed_when: false
 
-    # The systemd module without a state only reads the unit.
-    - name: Read the result of the drill
+    - name: Read whether weekly-c already started the drill
       ansible.builtin.systemd:
         name: restore-drill.service
       register: restore_drill_unit
 
-    - name: Read the drill log
+    - name: Restore, compare and load the database dump, or wait for the run already started # noqa: command-instead-of-module
       ansible.builtin.command:
         argv:
-          - journalctl
-          - --no-pager
-          - --output=cat
-          - _SYSTEMD_INVOCATION_ID={{ restore_drill_unit.status.InvocationID }}
+          - systemctl
+          - start
+          - restore-drill.service
+      changed_when: false
+      failed_when: false
+
+    - name: Read the pass stamp of the drill
+      ansible.builtin.stat:
+        path: "{{ restore_drill_state_dir }}/last-pass"
+      register: restore_drill_stamp
+
+    - name: Read the drill log
+      ansible.builtin.command:
+        argv: "{{ ['journalctl', '--no-pager', '--output=cat'] + restore_drill_log_filter }}"
+      vars:
+        restore_drill_log_filter: >-
+          {{ ['_SYSTEMD_INVOCATION_ID=' ~ restore_drill_unit.status.InvocationID]
+             if restore_drill_unit.status.ActiveState == 'activating' else
+             ['--unit=restore-drill.service', '--since=@' ~ restore_drill_since.stdout] }}
       register: restore_drill_log
       changed_when: false
 
@@ -47,11 +51,11 @@
     - name: Check the drill passed
       ansible.builtin.assert:
         that:
-          - restore_drill_unit.status.Result == 'success'
+          - restore_drill_stamp.stat.exists
+          - restore_drill_stamp.stat.mtime >= restore_drill_since.stdout | float
         fail_msg: >-
           {{ 'The restore drill hit its time limit (' ~ restore_drill_timeout ~ ').'
-             if restore_drill_unit.status.Result == 'timeout' else
-             'The restore drill failed (' ~ restore_drill_unit.status.Result ~
-             ', exit code ' ~ restore_drill_unit.status.ExecMainStatus ~ ').' }}
+             if restore_drill_log.stdout is search('stopped by SIGTERM') else
+             'The restore drill failed.' }}
           See the log above, or: journalctl -u restore-drill
         success_msg: "OK: restore drill passed for {{ restore_drill_repos | join(', ') }}"

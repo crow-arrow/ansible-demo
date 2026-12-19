@@ -97,7 +97,8 @@ backrest_cold_mounts: >-
 
 # Cold-storage wrapper for one plan, Backrest keeps running throughout:
 #   mount -> Backup via API (plan retention runs forget) -> prune -> check
-#   (every backrest_orchestrator_check_interval_days) -> umount with retries.
+#   (every backrest_orchestrator_check_interval_days) -> umount with retries,
+#   or hand the mounted disk over (backrest_orchestrator_handoff_command).
 # The plan's own schedule stays disabled; a systemd timer wakes this script.
 backrest_orchestrator_enabled: false
 backrest_orchestrator_plan: ""
@@ -116,6 +117,13 @@ backrest_orchestrator_prune: true
 backrest_orchestrator_check_interval_days: 28
 backrest_orchestrator_umount_retries: 6
 backrest_orchestrator_umount_delay_sec: 10
+# Command (argv list) run after a successful run while the cold disks are
+# still mounted. Exit 0: it took them over and unmounts them itself. Exit 75:
+# it declined, the orchestrator unmounts them. Any other exit: the
+# orchestrator unmounts them and reports the run as failed. The restore
+# drill's "restore-drill.sh --after-backup" starts the drill on the same mount
+# when it is due. Empty: always unmount.
+backrest_orchestrator_handoff_command: []
 backrest_orchestrator_api_url: "http://{{ backrest_bind }}"
 backrest_orchestrator_api_user: "{{ backrest_users[0].name | default('') }}"
 # Plaintext password for Basic Auth (not the bcrypt hash). Required when auth is on.
@@ -125,7 +133,9 @@ backrest_orchestrator_api_timeout_sec: 14400
 backrest_orchestrator_ready_timeout_sec: 120
 # systemd timer (backrest-orchestrator.timer). OnCalendar syntax, checked
 # with systemd-analyze: man systemd.time. A run missed while the host was off
-# starts after the next boot (Persistent=true), which cron would skip.
+# is not made up after the next boot: the cold disk is attached only around
+# the scheduled day, and a late run without it would fail. Healthchecks
+# reports the missed run.
 backrest_orchestrator_timer_enabled: false
 backrest_orchestrator_on_calendar: "Sat *-*-* 02:30:00"
 # Limit of the whole run (TimeoutStartSec), above the step limits added up.

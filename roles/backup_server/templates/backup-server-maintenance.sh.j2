@@ -1,12 +1,4 @@
 #!/bin/bash
-# Managed by Ansible.
-# Server-side maintenance for append-only repositories: clients can only add
-# snapshots, so retention and checks run here, as the repository owner.
-#
-#   backup-server-maintenance.sh prune   forget by the retention policy, then prune
-#   backup-server-maintenance.sh check   check structure and a share of the data
-#
-# The result goes to notify-job as backup-server-prune or backup-server-check.
 set -euo pipefail
 
 MODE=${1:-}
@@ -25,7 +17,6 @@ case "$MODE" in
   *) echo "usage: $0 prune|check" >&2; exit 2 ;;
 esac
 
-# notify <start|success|fail> [message]: best effort, never fails the run.
 notify() {
   [[ -n "$NOTIFY" ]] || return 0
   "$NOTIFY" "backup-server-${MODE}" "$@" || echo "WARNING: notification not delivered" >&2

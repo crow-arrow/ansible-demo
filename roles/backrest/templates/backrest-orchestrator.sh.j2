@@ -1,12 +1,4 @@
 #!/bin/bash
-# Cold-storage session for one Backrest plan. Backrest keeps running: other
-# plans (for example nightly backups to a remote repository) are not touched.
-#   1. mount the cold disk          4. check, every CHECK_DAYS days
-#   2. run the plan via the API     5. umount, with retries
-#      (plan retention runs forget)
-#   3. prune the repository
-# The plan's own schedule stays disabled; backrest-orchestrator.timer wakes this script.
-# The result goes to notify-job under the plan id, failures with the reason.
 set -euo pipefail
 
 PLAN={{ backrest_orchestrator_plan | quote }}
@@ -24,7 +16,8 @@ READY_TIMEOUT={{ backrest_orchestrator_ready_timeout_sec | int }}
 STEP_TIMEOUT={{ backrest_orchestrator_api_timeout_sec | int }}
 AUTH_DISABLED={{ backrest_auth_disabled | bool | lower }}
 NOTIFY={{ backrest_notify_command | quote }}
-# Reads the JSON answers of the API: roles/backrest/files/backrest-orchestrator-api.py
+HANDOFF=({% for arg in backrest_orchestrator_handoff_command %} {{ arg | quote }}{% endfor %} )
+HANDOFF_DECLINED=75
 API_JSON=(python3 -I {{ backrest_orchestrator_helper | quote }})
 
 MOUNTS=(
@@ -33,8 +26,6 @@ MOUNTS=(
 {% endfor %}
 )
 
-# Cold-storage disks (noauto in fstab) are always unmounted at the end, even
-# when someone else mounted them, so the disk never stays online between runs.
 COLD_MOUNTS=(
 {% for mount in backrest_cold_mounts %}
   {{ mount | quote }}
@@ -50,7 +41,6 @@ die() {
   exit 1
 }
 
-# notify <start|success|fail> [message]: best effort, never fails the run.
 notify() {
   [[ -n "$NOTIFY" ]] || return 0
   "$NOTIFY" "$PLAN" "$@" || echo "WARNING: backrest-orchestrator: notification not delivered" >&2
@@ -73,9 +63,6 @@ mount_required() {
     if mountpoint -q "$mnt"; then
       continue
     fi
-    # A missing disk fails here, before anything is written. The exit code of
-    # mount is not enough: with "nofail" in fstab, mount returns 0 for a
-    # missing device. Only mountpoint proves the disk is there.
     mount "$mnt" || die "failed to mount $mnt - is the disk attached?"
     mountpoint -q "$mnt" || die "failed to mount $mnt - is the disk attached?"
     MOUNTED_BY_US+=("$mnt")
@@ -93,20 +80,64 @@ umount_with_retries() {
   return 1
 }
 
-# Runs on every exit. A disk that stays online turns the run into a failure.
-cleanup() {
-  local status=$? mnt
-  # A second signal must not cut the cleanup short.
-  trap '' TERM INT HUP
+hand_over() {
+  local rc=0
+  [[ -n "${HANDOFF[*]}" ]] || return 1
+  log "handoff: ${HANDOFF[*]}"
+  "${HANDOFF[@]}" || rc=$?
+  case "$rc" in
+    0)
+      log "the cold disks stay mounted for the handoff"
+      release_warm_disks
+      return 0
+      ;;
+    "$HANDOFF_DECLINED")
+      log "no handoff, unmounting"
+      ;;
+    *)
+      FAILURE="the handoff command failed with exit code ${rc}"
+      echo "ERROR: backrest-orchestrator: ${FAILURE}" >&2
+      ;;
+  esac
+  return 1
+}
+
+release_warm_disks() {
+  local mnt
+  for mnt in "${MOUNTED_BY_US[@]:-}"; do
+    [[ -n "$mnt" ]] || continue
+    is_listed "$mnt" "${COLD_MOUNTS[@]:-}" && continue
+    mountpoint -q "$mnt" || continue
+    if ! umount_with_retries "$mnt"; then
+      FAILURE="failed to unmount $mnt, the disk is still online"
+      echo "ERROR: backrest-orchestrator: ${FAILURE}" >&2
+    fi
+  done
+}
+
+release_disks() {
+  local mnt rc=0
   for mnt in "${MOUNTS[@]}" "${COLD_MOUNTS[@]}"; do
     is_listed "$mnt" "${MOUNTED_BY_US[@]:-}" || is_listed "$mnt" "${COLD_MOUNTS[@]:-}" || continue
     mountpoint -q "$mnt" || continue
     if ! umount_with_retries "$mnt"; then
       FAILURE="failed to unmount $mnt, the disk is still online"
       echo "ERROR: backrest-orchestrator: ${FAILURE}" >&2
-      status=1
+      rc=1
     fi
   done
+  return "$rc"
+}
+
+cleanup() {
+  local status=$?
+  trap '' TERM INT HUP
+  if [[ "$status" -ne 0 ]] || ! hand_over; then
+    release_disks || status=1
+  fi
+  if [[ "$status" -eq 0 && -n "$FAILURE" ]]; then
+    status=1
+  fi
   if [[ "$status" -eq 0 ]]; then
     notify success
   else
@@ -115,7 +146,6 @@ cleanup() {
   exit "$status"
 }
 
-# api <rpc> <json body>: calls the Backrest API and prints the JSON answer.
 api() {
   local -a request=(
     curl -fsS
@@ -130,9 +160,6 @@ api() {
     return
   fi
 
-  # Credentials never go on the command line, where 'ps' shows them for the
-  # whole backup. curl reads them as a config file from a pipe; printf is a
-  # bash builtin, so no process carries them in its arguments either.
   local credentials="${BACKREST_API_USER}:${BACKREST_API_PASSWORD}"
   credentials=${credentials//\\/\\\\}
   credentials=${credentials//\"/\\\"}
@@ -142,7 +169,6 @@ api() {
 wait_for_api() {
   local deadline=$((SECONDS + READY_TIMEOUT)) code
   while (( SECONDS < deadline )); do
-    # Auth-enabled instances return 401 on / - that still means "up".
     code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 2 "${API_URL}/" || true)
     [[ "$code" =~ ^(200|401|404)$ ]] && return 0
     sleep 1
@@ -150,13 +176,10 @@ wait_for_api() {
   die "Backrest API not ready at ${API_URL} within ${READY_TIMEOUT}s - is backrest.service running?"
 }
 
-# op_statuses <selector json>: prints one status per matching operation.
 op_statuses() {
   api GetOperations "$1" | "${API_JSON[@]}" statuses
 }
 
-# Waits until no operation of the plan is pending or running. The backup call
-# returns before the forget that the plan retention schedules after it.
 wait_plan_idle() {
   local deadline=$((SECONDS + STEP_TIMEOUT)) statuses
   while (( SECONDS < deadline )); do
@@ -168,7 +191,6 @@ wait_plan_idle() {
   die "plan ${PLAN} still busy after ${STEP_TIMEOUT}s"
 }
 
-# repo_task <TASK_PRUNE|TASK_CHECK>: schedules the task and waits for its result.
 repo_task() {
   local task=$1 id status deadline
   id=$(api DoRepoTask "{\"repoId\":\"${REPO}\",\"task\":\"${task}\"}" | "${API_JSON[@]}" operation-id) \
@@ -198,24 +220,16 @@ if [[ -z "${BACKREST_ORCHESTRATOR_LOGGED:-}" ]]; then
   export BACKREST_ORCHESTRATOR_LOGGED=1
   touch "$LOG"
   chmod 600 "$LOG"
-  # tee ignores the signals that stop the script: it keeps writing the log
-  # until cleanup has finished, instead of dying first and cutting it off.
   exec > >(trap '' TERM INT HUP; exec tee -a "$LOG") 2>&1
 fi
 
 log "start plan=${PLAN} repo=${REPO}"
 [[ -n "$PLAN" && -n "$REPO" ]] || die "plan or repository not set"
 
-# One lock per cold disk session, shared with the restore drill. A second
-# run stops here without a report: the first one reports its own result.
 exec 9>"$LOCK"
 flock -n 9 || die "already running"
 
-# From here on every exit reports its result and releases the cold disks.
 trap cleanup EXIT
-# A signal ends the run through cleanup too (shutdown, Ctrl-C, a lost
-# session): the cold disks go offline and the failure is reported. Each step
-# has its own time limit (STEP_TIMEOUT), so the run itself cannot hang.
 trap 'FAILURE="stopped by SIGTERM"; exit 143' TERM
 trap 'FAILURE="stopped by SIGINT"; exit 130' INT
 trap 'FAILURE="stopped by SIGHUP"; exit 129' HUP
@@ -248,4 +262,3 @@ if check_due; then
 fi
 
 log "plan=${PLAN} finished ok"
-# cleanup via trap: umount cold disks and disks we mounted

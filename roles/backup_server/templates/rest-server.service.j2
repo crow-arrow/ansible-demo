@@ -1,4 +1,3 @@
-# Managed by Ansible
 [Unit]
 Description=restic rest-server
 After=network-online.target
@@ -16,7 +15,6 @@ ExecStart={{ backup_server_bin }} \
   --append-only{% endif %}{% if backup_server_private_repos | bool %} \
   --private-repos{% endif %}
 
-# The listen address may appear late (overlay VPN): keep retrying.
 Restart=on-failure
 RestartSec=5
 
