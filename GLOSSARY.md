@@ -141,3 +141,37 @@ _Avoid_: mock, fake Healthchecks
 **Scenario**:
 A lab test of one real situation from start to end, such as a pulled cold disk or a stopped photo service, judged by what reaches the notification sink.
 _Avoid_: test case, check
+
+## Recovery
+
+**Snapshot**:
+A restic record of the data disk at one time, stored in a repository.
+_Avoid_: backup (for one snapshot), archive
+
+**Restore**:
+Copying files from a snapshot back to a disk.
+_Avoid_: recovery (for this step), rollback
+
+**Rebuild**:
+Setting a host up again from nothing: a new install of the operating system, then the playbook.
+_Avoid_: restore (for a host), reinstall
+
+**RPO**:
+The most data the family can lose in one failure, given as a time: from the last safe snapshot to the failure. Here it is the interval of a plan plus the time until its alert.
+_Avoid_: data loss window
+
+**RTO**:
+The time from the start of a restore until the family can use the photo service again. Here it is the fixed restore time plus the data volume divided by the restore rate.
+_Avoid_: downtime, recovery time
+
+**Restore rate**:
+How fast one repository gives back data during a restore, in gigabytes per hour. Each repository has its own restore rate.
+_Avoid_: speed, throughput
+
+**Fixed restore time**:
+The part of the RTO that does not grow with the data: the rebuild, the playbook run, the database load and the checks.
+_Avoid_: overhead, setup time
+
+**Full restore**:
+A restore of the whole latest snapshot to a clean computer, once a year, to measure the restore rate and to prove the restore steps.
+_Avoid_: disaster recovery test, restore drill (a restore drill restores a sample only)

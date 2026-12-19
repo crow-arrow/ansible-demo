@@ -21,6 +21,8 @@ address only, never on the internet. The terms used here are defined in
 - [0003](docs/adr/0003-alerts-come-from-healthchecks-not-the-hosts.md): Healthchecks
   alerts a person about monitored jobs; the hosts send no alerts themselves.
 
+The steps to restore after a failure, with RTO and RPO, are in [RESTORE.md](RESTORE.md).
+
 Real hostnames, addresses and secrets are not in git. The public files are
 `inventories/example/` (placeholders) and `lab/` (test values for throwaway VMs).
 
@@ -99,6 +101,7 @@ late, before the alert.
 | `backup-server-prune` | Cron: `0 13 * * 0` | 2 hours | timer on the backup server |
 | `backup-server-check` | Simple: every 35 days | 1 day | timer on the backup server, first Sunday of the month |
 | `restore-drill` | Simple: every 28 days | 1 day | the restore drill, after every fourth orchestrator run |
+| `full-restore` | Simple: every 365 days | 30 days | the admin, at the end of a [full restore](RESTORE.md#full-restore) |
 
 The schedules match the example inventory and the role defaults. Change them here when
 you change `backrest_plans`, `backrest_orchestrator_on_calendar`, `backup_server_*_schedule`
