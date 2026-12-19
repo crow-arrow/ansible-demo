@@ -60,7 +60,7 @@ release_disks() {
 cleanup() {
   local status=$?
   trap '' TERM INT HUP
-  docker rm -f "$PG" >/dev/null 2>&1 || true
+  docker rm -f -v "$PG" >/dev/null 2>&1 || true
   [[ -z "$WORK" ]] || rm -rf -- "$WORK"
   release_disks || status=1
   if [[ "$status" -eq 0 ]]; then
@@ -105,7 +105,7 @@ check_dump() {
   db=$(sed -n 's/^POSTGRES_DB=//p' <<<"$env")
   [[ -n "$user" && -n "$db" ]] || die "cannot read the database user and name of immich_postgres"
 
-  docker rm -f "$PG" >/dev/null 2>&1 || true
+  docker rm -f -v "$PG" >/dev/null 2>&1 || true
   docker run -d --name "$PG" --network none \
     -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_USER="$user" -e POSTGRES_DB="$db" \
     "$image" >/dev/null
@@ -123,7 +123,7 @@ check_dump() {
     || die "${ID}: loading $(basename "$dump") failed"
   assets=$(docker exec "$PG" psql -tA -U "$user" -d "$db" -c 'SELECT count(*) FROM asset WHERE "deletedAt" IS NULL') \
     || die "${ID}: cannot count the assets in the restored database"
-  docker rm -f "$PG" >/dev/null
+  docker rm -f -v "$PG" >/dev/null
   echo "$(basename "$dump"): ${assets} asset(s)"
   [[ "$assets" -ge "$MIN_ASSETS" ]] || die "${ID}: the restored database has ${assets} asset(s), expected at least ${MIN_ASSETS}"
 }

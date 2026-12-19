@@ -32,7 +32,8 @@ RTO:
 
 ### Parameters
 
-The values are from the lab only. The values of your hosts are in
+The values are from the lab only: two VMs on one computer, loop files as disks. They are
+preliminary: scenario 2 changes after item 16b. The values of your hosts are in
 `inventories/prod/restore-log.md`.
 
 | Symbol | Meaning | Lab value | Source |
@@ -41,14 +42,15 @@ The values are from the lab only. The values of your hosts are in
 | `G_B` | Grace of `nightly-b` in Healthchecks | 2 h | [README](../README.md#healthchecks-setup-manual) |
 | `I_C` | Interval of `weekly-c` | 7 days | `backrest_orchestrator_on_calendar` |
 | `G_C` | Grace of `weekly-c` in Healthchecks | 4 h | [README](../README.md#healthchecks-setup-manual) |
-| `V` | Size of the data disk contents | not measured | `du -sh /mnt/data` |
+| `V` | Size of the data disk contents | 560 MiB | `du -sh /mnt/data` |
 | `v` | Size of the deleted photos | not measured | |
 | `dV` | Data changed since the latest `cold-c` snapshot: up to one week of uploads | not measured | |
-| `R_B` | Restore rate of `remote-b` | not measured | full restore, restore drill |
-| `R_C` | Restore rate of `cold-c` | not measured | restore drill |
-| `U_B` | Upload rate to the backup server, with `--limit-upload` | not measured | first `nightly-b` |
-| `W_C` | Backup rate to the cold disk | not measured | first orchestrator run |
-| `T_1` ... `T_6` | Fixed restore time of scenarios 1 to 6 | not measured | lab run of the scenario |
+| `R_B` | Restore rate of `remote-b` | 560 MiB in 2 s, not representative | full restore, restore drill |
+| `R_C` | Restore rate of `cold-c` | 549 MiB in 2 s, not representative | restore drill |
+| `U_B` | Upload rate to the backup server, with `--limit-upload` | 560 MiB in 8 s, no limit in the lab | first `nightly-b` |
+| `W_C` | Backup rate to the cold disk | 560 MiB in 15 s | first orchestrator run |
+| `T_2`, `T_3`, `T_5`, `T_6` | Fixed restore time of scenarios 2, 3, 5 and 6 | see the [lab log](#lab-log) | lab run of the scenario |
+| `T_1`, `T_4` | Fixed restore time of scenarios 1 and 4 | not measured | |
 
 ## Explanations
 
@@ -63,10 +65,11 @@ The values are from the lab only. The values of your hosts are in
   restores only the changed files on top. So only one week of uploads crosses the network.
 - **The database of the snapshot is the default.** The photos and the dump in one snapshot
   are from the same night. The Immich app is expected to upload again each photo that the
-  server does not have. This is not verified in the lab.
+  server does not have. The lab verifies the server side: after the load, the server
+  reports a later photo as missing. The lab does not verify the app.
 - **The risk of the live database.** The live database knows photos that the restored disk
   does not have. The Immich app does not upload them again: the server reports them as
-  present. You must find them and upload them by hand.
+  present (verified in the lab). You must find them and upload them by hand.
 - **Not every photo comes back.** The Immich app uploads again only photos that are still on
   the phone. Photos deleted from the phone after the upload, and photos uploaded in the web
   UI, are lost after the RPO with both databases.
@@ -79,6 +82,14 @@ The values are from the lab only. The values of your hosts are in
 - **An immutable mountpoint for the data disk.** The line in `/etc/fstab` has `nofail`,
   so the host starts without the disk. Immich restarts by itself. On an empty mountpoint it
   would write to the system disk. `chattr +i` makes this write fail, as for the cold disk.
+- **The owner of a new `cold-c`.** Backrest runs as the user `backup`. A repository made by
+  root cannot get a lock, and the orchestrator run fails. The playbook does not change the
+  owner, because the cold disk is not mounted during a deploy.
+- **The thumbnail job after a load.** A dump made just after an upload can lack the
+  thumbnails of the newest photos. The original files are complete. The thumbnail job
+  makes the missing thumbnails again.
+- **The restic versions.** `restic` of apt (0.16) restores a snapshot and makes a
+  repository. `--overwrite` and `--delete` need 0.17 or later: the restic of Backrest.
 
 ## What is lost
 
@@ -93,16 +104,20 @@ playbook. These items are lost:
 
 ## Not verified in the lab yet
 
-- The path of the restic of Backrest in [P1](../RESTORE.md#p1-open-a-repository).
-- `--overwrite if-changed --delete` on top of a restored `cold-c`.
-- Option (b) of [scenario 2](../RESTORE.md#2-the-data-disk-fails): how to find the photos that show no
-  image.
-- Backrest makes a new `remote-b` after the ID is removed, in
-  [scenario 5](../RESTORE.md#5-the-backup-server-is-lost).
-- The Immich app uploads again the photos that the server does not have.
+- The Immich app itself. The lab checks only the answer of the server.
+- The name of the thumbnail job in the Immich admin UI. The lab started the job with the API.
+- The Netbird steps: the lab has no overlay.
+- Scenarios 1 and 4. Scenario 4 uses the steps of scenario 3; the rotation of the secrets
+  and of the `remote-b` key did not run.
+- Real disks. The lab uses loop files, which have no name in `/dev/disk/by-id/`.
 
 ## Lab log
 
+Preliminary values: the time of the commands, without the time to read and type them.
+
 | Date | Scenario | Data volume | Fixed restore time | Restore time | Result |
 |---|---|---|---|---|---|
-| | | | | | |
+| 2026-12-19 | 2. The data disk fails | 560 MiB | about 1 min | `cold-c` 2 s, then `remote-b` 1 s | Pass |
+| 2026-12-19 | 6. The cold disk fails | 560 MiB | about 1.5 min | orchestrator run 15 s | Pass after a fix: owner of the repository |
+| 2026-12-19 | 5. The backup server is lost | 560 MiB | about 2.5 min | first `nightly-b` 8 s | Pass |
+| 2026-12-19 | 3. The family cloud host is lost | 560 MiB | about 4 min | `remote-b` 2 s | Pass after fixes: hub user settings, thumbnail job |

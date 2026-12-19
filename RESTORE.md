@@ -43,15 +43,15 @@ Do these steps on the family cloud host.
    sudo -i
    ```
 
-2. Find the restic of Backrest:
+2. Use the restic of Backrest:
 
    ```bash
-   RESTIC=$(find /var/lib/backrest -type f -name 'restic-*' | sort -V | tail -n 1)
+   RESTIC=/var/lib/backrest/data/restic
    "$RESTIC" version
    ```
 
-3. Verify: the version is 0.17.0 or later. Do not use the `restic` of apt. It is too old
-   for the commands below.
+3. Verify: the version is 0.17.0 or later. Do not use the `restic` of apt (0.16 on Ubuntu
+   24.04). It does not have `--overwrite` and `--delete`.
 4. For `remote-b`, load the credentials and set the address:
 
    ```bash
@@ -95,8 +95,8 @@ Do these steps on the family cloud host.
    findmnt /mnt/data
    ```
 
-4. If the cold disk works and is not suspect, open `cold-c` with [P1](#p1-open-a-repository).
-   If not, go to step 8.
+4. If the cold disk works, has a snapshot of `cold-c` and is not suspect, open `cold-c` with
+   [P1](#p1-open-a-repository). If not, go to step 8.
 5. Restore the latest snapshot of `cold-c`:
 
    ```bash
@@ -199,6 +199,9 @@ Do these steps on the family cloud host.
     ```
 
     The answer is `{"res":"pong"}`.
+
+13. In the Immich admin UI, start the thumbnail job for missing thumbnails.
+14. Verify: all photos in the timeline show an image.
 
 `postgres` and `immich` are the values of `immich_db_username` and `immich_db_name`. Do
 not change `immich_version` before the end of the restore.
@@ -356,8 +359,20 @@ not change `immich_version` before the end of the restore.
 11. Select the database:
     - (a) Default: the database of the snapshot. Do [P3](#p3-load-the-immich-database-dump).
     - (b) The live database: use it only if it has important changes after the snapshot.
-      Start Immich. Find the photos that show no image. Delete them in Immich. Ask the
-      family to upload them again from their devices.
+      Start Immich:
+
+      ```bash
+      sudo docker compose --project-directory /opt/immich up -d
+      ```
+
+      List the photos that have no file on the data disk:
+
+      ```bash
+      sudo docker exec immich_postgres psql -tA -U postgres -d immich -c 'SELECT "originalPath", "originalFileName", "fileCreatedAt" FROM asset WHERE "deletedAt" IS NULL' | while IFS='|' read -r path name created; do sudo test -e "/mnt/data/immich${path#/data}" || echo "$name $created"; done
+      ```
+
+      Find these photos in Immich by their date. Delete them. Ask the family to upload them
+      again. The Immich app does not upload them again by itself.
 12. Start Backrest and the orchestrator timer:
 
     ```bash
@@ -447,6 +462,7 @@ not change `immich_version` before the end of the restore.
    read -rs -p 'New remote-b password: ' pw; printf '%s\n' "$pw" > "$work/new"; unset pw
    export RESTIC_REPOSITORY=/mnt/backup-b/restic/family-cloud
    export RESTIC_PASSWORD_FILE=/etc/backup-server/family-cloud.pass
+   export RESTIC_CACHE_DIR="$work/cache"
    ```
 
 6. Add the new password, then show the keys:
@@ -548,7 +564,7 @@ not change `immich_version` before the end of the restore.
 16. On the backup server, delete the test snapshot:
 
     ```bash
-    sudo -u restic restic -r /mnt/backup-b/restic/family-cloud --password-file /etc/backup-server/family-cloud.pass forget <test snapshot ID>
+    sudo -u restic restic --no-cache -r /mnt/backup-b/restic/family-cloud --password-file /etc/backup-server/family-cloud.pass forget <test snapshot ID>
     ```
 
 17. Do [P6](#p6-back-to-normal).
@@ -570,6 +586,7 @@ not change `immich_version` before the end of the restore.
    mount /dev/disk/by-id/<disk-id> "$disk"
    read -rs -p 'cold-c password: ' pw; printf '%s\n' "$pw" > "$work/pass"; unset pw
    restic init --repo "$disk/restic" --password-file "$work/pass"
+   chown -R backup:backup "$disk/restic"
    ```
 
    Use the password in `vault_restic_password`. The restic of apt is sufficient for
@@ -643,7 +660,7 @@ Then:
 ## Plain restic, no Ansible
 
 Use these steps when Ansible or the family cloud host does not work. You need restic
-0.17.0 or later and the items in your password manager.
+0.16.0 or later and the items in your password manager.
 
 1. Open a shell. Make a private directory:
 
@@ -663,12 +680,20 @@ Use these steps when Ansible or the family cloud host does not work. You need re
    export RESTIC_PASSWORD_FILE="$work/pass"
    ```
 
-   If the overlay does not work, log in to the backup server and use the files there:
+   If the overlay does not work, log in to the backup server. Get a shell as the user
+   `restic`, do step 1 in it, then set the repository:
+
+   ```bash
+   sudo -u restic bash
+   ```
 
    ```bash
    export RESTIC_REPOSITORY=/mnt/backup-b/restic/family-cloud
    export RESTIC_PASSWORD_FILE=/etc/backup-server/family-cloud.pass
+   export RESTIC_CACHE_DIR="$work/cache"
    ```
+
+   Restore into `"$work/restore"`. Copy the files out before you leave the shell.
 
 3. For `cold-c`, attach the cold disk to a Linux computer and mount it:
 
