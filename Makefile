@@ -3,13 +3,23 @@ SHELL := /bin/bash
 MULTIPASS ?= multipass
 SSH_PUBKEY ?= $(HOME)/.ssh/id_ed25519.pub
 PLAYBOOK := ansible-playbook -i lab/inventory.yml
+DEPLOY := ansible-playbook --ask-vault-pass
 
 vm_ip = $(shell $(MULTIPASS) info $(1) 2>/dev/null | awk '/IPv4/ {print $$2; exit}' | tr -d '\r')
 LAB_IP := $(or $(call vm_ip,family-cloud),$(LAB_IP))
 LAB_BACKUP_IP := $(or $(call vm_ip,backup),$(LAB_BACKUP_IP))
 export LAB_IP LAB_BACKUP_IP
 
-.PHONY: lab-up lab-prepare lab-run lab-test lab-verify lab-destroy
+.PHONY: deploy deploy-new-data-disk new-data-disk lab-up lab-prepare lab-run lab-new-data-disk lab-test lab-verify lab-destroy
+
+deploy:
+	$(DEPLOY) family-cloud.yml --flush-cache
+
+deploy-new-data-disk:
+	$(DEPLOY) family-cloud.yml --flush-cache -e data_disk_format=true
+
+new-data-disk:
+	$(DEPLOY) family-cloud.yml --tags data_disk -e data_disk_format=true
 
 lab-up:
 	@test -f "$(SSH_PUBKEY)" || { echo "ERROR: $(SSH_PUBKEY) not found. Run: ssh-keygen -t ed25519"; exit 1; }
@@ -37,6 +47,9 @@ lab-prepare:
 
 lab-run:
 	$(PLAYBOOK) family-cloud.yml
+
+lab-new-data-disk:
+	$(PLAYBOOK) family-cloud.yml --tags data_disk -e data_disk_format=true
 
 lab-test:
 	@mkdir -p lab/.state

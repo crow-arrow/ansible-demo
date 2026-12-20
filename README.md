@@ -178,6 +178,17 @@ ansible-vault encrypt inventories/prod/group_vars/*/vault.yml
 ansible-playbook family-cloud.yml --ask-vault-pass
 ```
 
+`make deploy` runs the same with a fresh fact cache. A data disk that has its file system
+and is not mounted is mounted by this run. For a new, empty data disk:
+
+- `make deploy-new-data-disk`: the whole run, and the new disk gets a GPT, one partition
+  and ext4 first. For a new host with a new disk.
+- `make new-data-disk`: only the disk, the services stay as they are (`--tags data_disk`).
+  For a disk replaced on a running host, see [RESTORE.md](RESTORE.md#2-the-data-disk-fails).
+
+Both give `-e data_disk_format=true`. The flag exists only in these targets: never put
+`data_disk_format` into the inventory.
+
 `family-cloud.yml` sets up base, firewall and Netbird on both hosts first: services bind to
 the overlay address, and each host needs the other's. Then the family cloud host (the hub
 must be up before the backup server's agent registers), then the backup server. Run one
@@ -192,6 +203,7 @@ ansible-playbook family-cloud.yml --ask-vault-pass --limit backup_server --tags 
 | Role | What it does |
 |---|---|
 | `base` | Admin user, key-only SSH, sudo, sysctl hardening, fail2ban, unattended upgrades |
+| `data_disk` | The data disk: checked before any change, mounted by UUID with `nofail` over an immutable mountpoint, a new disk gets a GPT, one partition and ext4 only with `-e data_disk_format=true` |
 | `docker` | Docker engine from the official apt repository |
 | `ufw` | Default-deny firewall; SSH rate-limited, other ports from `ufw_rules` |
 | `netbird` | Netbird client from the official apt repository, joins with a setup key |

@@ -33,7 +33,7 @@ RTO:
 ### Parameters
 
 The values are from the lab only: two VMs on one computer, loop files as disks. They are
-preliminary: scenario 2 changes after item 16b. The values of your hosts are in
+preliminary until a run on real hosts. The values of your hosts are in
 `inventories/prod/restore-log.md`.
 
 | Symbol | Meaning | Lab value | Source |
@@ -81,6 +81,28 @@ preliminary: scenario 2 changes after item 16b. The values of your hosts are in
 - **An immutable mountpoint for the data disk.** The line in `/etc/fstab` has `nofail`,
   so the host starts without the disk. Immich restarts by itself. On an empty mountpoint it
   would write to the system disk. `chattr +i` makes this write fail, as for the cold disk.
+  The `data_disk` role sets it while the disk is not mounted: on the first deploy and
+  after a disk change. It cannot see the attribute under a mounted disk, so on a host
+  that had the disk mounted before the role, check it once by hand: bind `/` to a
+  temporary directory and run `lsattr -d` on the mountpoint there.
+- **Files in the unmounted mountpoint stop the run.** Such files were written while the data
+  disk was missing, for example uploads. The mount would hide them. The playbook stops
+  before any change and lists some of them. Move them out, then run it again.
+- **The data disk by its ID, the file system by its UUID.** The inventory names the whole
+  disk in `/dev/disk/by-id/`. The file system is on its partition 1. The playbook reads the
+  UUID of that file system and writes it to `/etc/fstab`. A replaced disk needs only a new
+  `data_disk_device`.
+- **A partition, not a file system on the whole disk.** A disk without a partition table
+  looks empty to installers and disk tools, which offer to initialize it. A GPT with one
+  partition marks the disk as used. All three disks have this layout: the playbook makes
+  it on a new data disk and accepts no other; procedure P7 makes it on a new remote
+  backup disk or cold disk. The roles of these two disks mount them by UUID, so a disk
+  from before P7, with a file system on the whole disk, still works.
+- **The format flag only on the command line.** `make deploy-new-data-disk` and
+  `make new-data-disk` give
+  `-e data_disk_format=true`, which makes a partition and a file system on a new disk. In
+  the inventory it would stay on for every later run. The playbook checks the disk in its first play, before any change, and refuses a disk with a file
+  system or a partition table. Erasing a disk stays a manual step (`wipefs`).
 - **The owner of a new `cold-c`.** Backrest runs as the user `backup`. A repository made by
   root cannot get a lock, and the orchestrator run fails. The playbook does not change the
   owner, because the cold disk is not mounted during a deploy.
@@ -136,7 +158,11 @@ playbook. These items are lost:
 - In scenario 4: the Netbird steps, a restore from a snapshot ID in place of `latest`, and
   the rotation of the secrets other than the `remote-b` key, the rest-server login and
   the Immich user passwords.
-- Real disks. The lab uses loop files, which have no name in `/dev/disk/by-id/`.
+- Real disks. The lab uses loop files. A udev rule of the lab gives them a name in
+  `/dev/disk/by-id/`, as real disks have.
+- A start of the family cloud host without the data disk: Immich must not serve and must
+  write nothing to the system disk, the hub keeps running, the `immich` monitored job
+  alerts.
 
 ## Lab log
 
@@ -153,3 +179,7 @@ Preliminary values: the time of the commands, without the time to read and type 
 | 2026-12-19 | 1. Some photos are deleted: comparison with the live database | 2 photos, 1 album | under 1 min | find and restore 15 s | Pass. Two photos of the album `Lab vacation` deleted with the trash emptied, and the album `Lab party` deleted: the comparison listed exactly the two photos with owner, date and album, and the album with its photo, which Immich kept. The restored photos uploaded with the API are in Immich again. No volume left. |
 | 2026-12-19 | 1. Some photos are deleted: photo in the trash at the time of the snapshot, second user | 1 photo | under 1 min | - | Pass after a fix. The photo of a second user went to the trash before the snapshot, then the trash was emptied: the old query (`deletedAt IS NULL`) listed nothing, the new one lists the photo with its owner and trash date. The restored file is identical. Upload with an upload-only API key of the owner: the photo belongs to the owner; the key cannot read assets (HTTP 403) and is refused after its deletion (HTTP 401). |
 | 2026-12-19 | 4. The family cloud host is compromised | - | about 1 min plus scenario 3 | - | Pass for the key rotation: `restic key add`, then `key remove` of the old key (12 s); the old password is refused. Playbook with new test passwords for `remote-b` and the rest-server login: the old login gets HTTP 401, `nightly-b`, the server repository check and the restore drill pass. Immich user password reset with the admin API: the old password gets HTTP 401. The lab then returned to the test passwords. Netbird steps not verified. |
+| 2026-12-20 | 2. The data disk fails, with the `data_disk` role | 318 MiB | about 1 min | `make lab-new-data-disk` 5 s, `cold-c` 2 s, then `remote-b` 1 s, database 16 s | Pass. New empty disk: without the flag the role stops in pre-flight with no change; `make lab-new-data-disk` makes GPT, partition 1 and ext4 and mounts it by UUID; a second run with the flag refuses the disk. Photos identical (sha256), restore drill passes, the next deploy changes nothing. |
+| 2026-12-20 | 3. The family cloud host is lost, with the `data_disk` role | 318 MiB | about 6 min, of it 2.5 min deploy | `remote-b` 2 s, database 18 s | Pass. New VM, disk A made empty with the `wipefs` line of scenario 4, then the full deploy with `-e data_disk_format=true` (`make deploy-new-data-disk`): partition, file system, mount. New cold disk without snapshots: P2 from `remote-b` only; orchestrator run 21 s, restore drill passes. |
+| 2026-12-20 | 6. The cold disk fails, with P7 | 318 MiB | about 1.5 min | P7 1 s, `restic init` 4 s, P5 50 s, orchestrator run 15 s | Pass. P7 with `parted` on the new disk C, `cold-c` on partition 1, new UUID and GUID in the inventory; `weekly-c` success, restore drill passes. |
+| 2026-12-20 | 5. The backup server is lost, with P7 | 318 MiB | about 3 min plus the new VM | P7 1 s, P5 62 s, first `nightly-b` 7 s | Pass. P7 with `parted` on the new disk B; `forget` from the family cloud host gets HTTP 403, the server deletes the test snapshot; restore drill passes. |

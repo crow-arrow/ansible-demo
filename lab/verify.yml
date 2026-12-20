@@ -96,12 +96,69 @@
       register: lab_cold_attrs
       changed_when: false
 
-    - name: Check the data disk is mounted at the data path
+    - name: Read the file system UUID of the data disk
+      ansible.builtin.command: blkid -p -s UUID -o value {{ data_disk_device }}-part1
+      register: lab_data_uuid
+      changed_when: false
+
+    - name: Read the UUID of the file system mounted at the data path
+      ansible.builtin.command: findmnt -n -o UUID --mountpoint {{ lab_data_disk.path }}
+      register: lab_data_mounted_uuid
+      changed_when: false
+      failed_when: false
+
+    - name: Read the fstab line of the data disk
+      ansible.builtin.command: findmnt --fstab -n -o SOURCE,OPTIONS --mountpoint {{ lab_data_disk.path }}
+      register: lab_data_fstab
+      changed_when: false
+      failed_when: false
+
+    - name: Read the attributes of the data disk mountpoint under the disk
+      block:
+        - name: Create a directory for a view of the root filesystem
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: lab-rootfs.
+          register: lab_rootfs
+
+        - name: Bind the root filesystem without the disks mounted on it
+          ansible.posix.mount:
+            src: /
+            path: "{{ lab_rootfs.path }}"
+            fstype: none
+            opts: bind
+            state: ephemeral
+
+        - name: Read the attributes of the mountpoint on the root filesystem
+          ansible.builtin.command: lsattr -d {{ lab_rootfs.path }}{{ lab_data_disk.path }}
+          register: lab_data_attrs
+          changed_when: false
+      always:
+        - name: Unbind the root filesystem
+          ansible.posix.mount:
+            path: "{{ lab_rootfs.path }}"
+            state: unmounted
+          when: lab_rootfs.path is defined
+
+        - name: Remove the directory of the root filesystem view
+          ansible.builtin.file:
+            path: "{{ lab_rootfs.path }}"
+            state: absent
+          when: lab_rootfs.path is defined
+
+    - name: Check the data disk is mounted by UUID from fstab over an immutable mountpoint
       ansible.builtin.assert:
         that:
-          - lab_data_disk.path in (lab_mounts.content | b64decode).splitlines() | map('split') | map(attribute=1)
-        fail_msg: "Disk A is not mounted at {{ lab_data_disk.path }}: backups would save the root filesystem's empty directory."
-        success_msg: "OK: the data disk is mounted at {{ lab_data_disk.path }}"
+          - lab_data_uuid.stdout | length > 0
+          - lab_data_mounted_uuid.stdout == lab_data_uuid.stdout
+          - (lab_data_fstab.stdout.split() | first) == 'UUID=' ~ lab_data_uuid.stdout
+          - "'nofail' in (lab_data_fstab.stdout.split() | last).split(',')"
+          - "'i' in lab_data_attrs.stdout.split() | first"
+        fail_msg: >-
+          {{ data_disk_device }}-part1 must be mounted at {{ lab_data_disk.path }} from an fstab line with its
+          UUID and nofail, over an immutable empty mountpoint (chattr +i).
+          fstab: '{{ lab_data_fstab.stdout }}', attributes: '{{ lab_data_attrs.stdout }}'.
+        success_msg: "OK: the data disk is mounted by UUID at {{ lab_data_disk.path }}, the mountpoint under it is immutable"
 
     - name: Check the cold disk is unmounted and its mountpoint is immutable
       ansible.builtin.assert:

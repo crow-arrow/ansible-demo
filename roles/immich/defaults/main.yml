@@ -1,13 +1,4 @@
 ---
-# Immich: family photos and videos in Docker Compose, reachable over Netbird
-# only. Docs: https://docs.immich.app/install/docker-compose
-#
-# Backups: Immich dumps its own database every night at 02:00 (container time,
-# immich_timezone) into <upload location>/backups and keeps the last 14 dumps.
-# The upload location is on the data disk that Backrest backs up, so the
-# nightly backup runs after 02:00 and carries photos and the fresh dump
-# together. The live postgres files are never backed up.
-
 # Pinned release. Images of postgres and valkey: from the docker-compose.yml of
 # that release, with their digests.
 immich_version: "v3.4.2"
