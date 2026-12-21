@@ -1,0 +1,163 @@
+---
+- name: Require the whole data disk by its name in /dev/disk/by-id
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - data_disk_device is match('^/dev/disk/by-id/[^/]+$')
+      - data_disk_device is not search('-part[0-9]+$')
+    fail_msg: >-
+      Set data_disk_device to the whole data disk in /dev/disk/by-id/, without -partN,
+      for example /dev/disk/by-id/ata-<model>_<serial>. The role uses its partition 1.
+      Other names can point to another disk after a reboot.
+  tags: [data_disk]
+
+- name: Find the data disk
+  ansible.builtin.stat:
+    path: "{{ data_disk_device }}"
+    follow: true
+    get_checksum: false
+  register: data_disk_stat
+  tags: [data_disk]
+
+- name: Require the data disk to be attached
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - data_disk_stat.stat.exists
+      - data_disk_stat.stat.isblk | default(false)
+    fail_msg: "{{ data_disk_device }} is not attached to {{ inventory_hostname }}. Attach the data disk or fix data_disk_device."
+  tags: [data_disk]
+
+- name: List the signatures on the whole data disk
+  ansible.builtin.command: wipefs --no-act --json --output UUID,TYPE,USAGE {{ data_disk_device | quote }}
+  register: data_disk_wipefs
+  changed_when: false
+  check_mode: false
+  tags: [data_disk]
+
+- name: Keep the signatures of the whole data disk
+  ansible.builtin.set_fact:
+    data_disk_signatures: "{{ (data_disk_wipefs.stdout | from_json).signatures if data_disk_wipefs.stdout | trim else [] }}"
+  tags: [data_disk]
+
+- name: Refuse to format a disk that is not empty
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - data_disk_signatures | length == 0
+    fail_msg: >-
+      data_disk_format is on, but {{ data_disk_device }} is not empty:
+      {{ data_disk_signatures | map(attribute='type') | join(', ') }}.
+      Nothing was changed. If this is the new data disk, erase it by hand with wipefs, then re-run.
+      If not, run without -e data_disk_format=true (make deploy) or fix data_disk_device.
+  when: data_disk_format | bool
+  tags: [data_disk]
+
+- name: Find partition 1 of the data disk
+  ansible.builtin.stat:
+    path: "{{ data_disk_partition }}"
+    follow: true
+    get_checksum: false
+  register: data_disk_partition_stat
+  when: not (data_disk_format | bool)
+  tags: [data_disk]
+
+- name: Require partition 1 on the data disk
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - data_disk_partition_stat.stat.exists
+      - data_disk_partition_stat.stat.isblk | default(false)
+    fail_msg: >-
+      {{ data_disk_device }} has no partition 1 ({{ data_disk_partition }}).
+      Found on the whole disk: {{ data_disk_signatures | map(attribute='type') | join(', ') or 'nothing' }}.
+      For a new, empty disk run once with -e data_disk_format=true
+      (make new-data-disk or make deploy-new-data-disk).
+      A file system on the whole disk, without a partition table, is not supported.
+  when: not (data_disk_format | bool)
+  tags: [data_disk]
+
+- name: List the signatures on partition 1 of the data disk
+  ansible.builtin.command: wipefs --no-act --json --output UUID,TYPE,USAGE {{ data_disk_partition | quote }}
+  register: data_disk_partition_wipefs
+  changed_when: false
+  check_mode: false
+  when: not (data_disk_format | bool)
+  tags: [data_disk]
+
+- name: Keep the signatures of partition 1
+  ansible.builtin.set_fact:
+    data_disk_partition_signatures: >-
+      {{ (data_disk_partition_wipefs.stdout | from_json).signatures if data_disk_partition_wipefs.stdout | trim else [] }}
+  when: not (data_disk_format | bool)
+  tags: [data_disk]
+
+- name: Require one file system on partition 1
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - data_disk_partition_signatures | length == 1
+      - data_disk_partition_signatures[0].usage == 'filesystem'
+      - data_disk_partition_signatures[0].type == data_disk_fstype
+    fail_msg: >-
+      {{ data_disk_partition }} has no {{ data_disk_fstype }} file system
+      (found: {{ data_disk_partition_signatures | map(attribute='type') | join(', ') or 'nothing' }}).
+      Nothing was changed.
+  when: not (data_disk_format | bool)
+  tags: [data_disk]
+
+- name: Read the file system mounted at the data disk path
+  ansible.builtin.command: findmnt -n -o UUID --mountpoint {{ data_disk_path | quote }}
+  register: data_disk_mounted_uuid
+  changed_when: false
+  failed_when: data_disk_mounted_uuid.rc not in [0, 1]
+  check_mode: false
+  tags: [data_disk]
+
+- name: Look for files in the unmounted data disk mountpoint
+  ansible.builtin.find:
+    paths: "{{ data_disk_path }}"
+    hidden: true
+    file_type: any
+    recurse: false
+  register: data_disk_stray_files
+  when: data_disk_mounted_uuid.rc != 0
+  tags: [data_disk]
+
+- name: Refuse to mount the data disk over files on the system disk
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - data_disk_stray_files.matched | default(0) == 0
+    fail_msg: >-
+      {{ data_disk_path }} is not mounted, but it has {{ data_disk_stray_files.matched }} entries on the
+      system disk, for example: {{ (data_disk_stray_files.files | map(attribute='path') | list)[:5] | join(', ') }}.
+      They were written while the data disk was missing, and the mount would hide them.
+      Nothing was changed. Move them out of {{ data_disk_path }} (they can be uploads to keep), then re-run.
+  when: data_disk_mounted_uuid.rc != 0
+  tags: [data_disk]
+
+- name: Refuse to format while a disk is mounted at the data disk path
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - data_disk_mounted_uuid.rc != 0
+    fail_msg: >-
+      data_disk_format is on, but a file system is mounted at {{ data_disk_path }}.
+      Nothing was changed. A new disk has no file system to mount: drop -e data_disk_format=true
+      or unmount {{ data_disk_path }}.
+  when: data_disk_format | bool
+  tags: [data_disk]
+
+- name: Refuse another disk mounted at the data disk path
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - data_disk_mounted_uuid.stdout | trim == data_disk_partition_signatures[0].uuid
+    fail_msg: >-
+      {{ data_disk_path }} is mounted from another file system ({{ data_disk_mounted_uuid.stdout | trim }}),
+      not from {{ data_disk_partition }}. Unmount it or fix data_disk_device, then re-run.
+  when:
+    - not (data_disk_format | bool)
+    - data_disk_mounted_uuid.rc == 0
+  tags: [data_disk]

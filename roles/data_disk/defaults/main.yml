@@ -1,0 +1,20 @@
+---
+# The whole data disk, by its name in /dev/disk/by-id/ without -partN. Not a UUID.
+# Required. The file system is on its partition 1; the role mounts it by its UUID.
+data_disk_device: ""
+
+# Mountpoint of the data disk. Immutable (chattr +i) while the disk is not mounted.
+data_disk_path: /mnt/data
+
+# File system the role expects on the disk, and makes on a new disk.
+data_disk_fstype: ext4
+
+# Mount options in /etc/fstab. Keep nofail: the host must start without the disk,
+# so the hub, Backrest and the alerts keep running when the disk fails.
+data_disk_opts: "defaults,nofail"
+
+# Make a GPT with one partition over a new, empty disk and a file system on it.
+# Give it once on the command line (-e data_disk_format=true), never in the
+# inventory. The role refuses a disk that has any signature (file system,
+# partition table): erasing stays a manual step.
+data_disk_format: false

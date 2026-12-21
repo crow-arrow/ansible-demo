@@ -1,0 +1,2 @@
+---
+data_disk_partition: "{{ data_disk_device }}-part1"

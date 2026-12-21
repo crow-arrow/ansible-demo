@@ -178,6 +178,17 @@ ansible-vault encrypt inventories/prod/group_vars/*/vault.yml
 ansible-playbook family-cloud.yml --ask-vault-pass
 ```
 
+`make deploy` runs the same with a fresh fact cache. A data disk that has its file system
+and is not mounted is mounted by this run. For a new, empty data disk:
+
+- `make deploy-new-data-disk`: the whole run, and the new disk gets a GPT, one partition
+  and ext4 first. For a new host with a new disk.
+- `make new-data-disk`: only the disk, the services stay as they are (`--tags data_disk`).
+  For a disk replaced on a running host, see [RESTORE.md](RESTORE.md#2-the-data-disk-fails).
+
+Both give `-e data_disk_format=true`. The flag exists only in these targets: never put
+`data_disk_format` into the inventory.
+
 `family-cloud.yml` sets up base, firewall and Netbird on both hosts first: services bind to
 the overlay address, and each host needs the other's. Then the family cloud host (the hub
 must be up before the backup server's agent registers), then the backup server. Run one
@@ -192,6 +203,7 @@ ansible-playbook family-cloud.yml --ask-vault-pass --limit backup_server --tags 
 | Role | What it does |
 |---|---|
 | `base` | Admin user, key-only SSH, sudo, sysctl hardening, fail2ban, unattended upgrades |
+| `data_disk` | The data disk: checked before any change, mounted by UUID with `nofail` over an immutable mountpoint, a new disk gets a GPT, one partition and ext4 only with `-e data_disk_format=true` |
 | `docker` | Docker engine from the official apt repository |
 | `ufw` | Default-deny firewall; SSH rate-limited, other ports from `ufw_rules` |
 | `netbird` | Netbird client from the official apt repository, joins with a setup key |
@@ -207,6 +219,15 @@ Every download is pinned to a version and checked against a SHA-256 checksum. Ad
 listen on `127.0.0.1` or the overlay only.
 
 ## How to test
+
+`make check` runs the checks of the CI without a VM: syntax check, unique handler names
+across roles, the rendered shell scripts through shellcheck, ruff, and ansible-lint.
+`make check-quick` is the same without ansible-lint, the slowest step. Both use ansible-lint,
+shellcheck and ruff from `.venv`, in the versions of `requirements-dev.txt` that the CI
+installs too; `make tools` makes the venv, and the checks make it again when the file
+changes. `make hooks` makes
+git run `make check-quick` before each commit (`.githooks/pre-commit`); ansible-lint runs
+in the CI.
 
 The lab is two throwaway Ubuntu 24.04 VMs made with [Multipass](https://canonical.com/multipass):
 `family-cloud` and `backup` stand in for the family cloud host and the backup server. It
@@ -333,6 +354,12 @@ What to expect:
   cold-c`. It takes a few minutes: the alerts come after the agent has been down a minute.
 - `make lab-verify` runs only the scenarios and the restore drill again, without the
   second deploy.
+- `make lab-scenario-2`, `-3`, `-5` and `-6` run a restore scenario of
+  [RESTORE.md](RESTORE.md) in the lab: they make the failure (a new empty disk, a lost
+  VM), run the steps of the scenario, put the lab back to its fixed disk UUIDs and end
+  with `make lab-test`. The scripts are in `lab/scenarios/`, the logs in
+  `lab/.state/scenarios/`. Each takes 5 to 15 minutes. When a step in RESTORE.md
+  changes, change its script in the same commit.
 
 ### 3. Clean up
 
@@ -340,7 +367,11 @@ What to expect:
 make lab-destroy
 ```
 
-This deletes both VMs and their SSH host keys in `~/.ssh/known_hosts`.
+This deletes both VMs, their SSH host keys in `~/.ssh/known_hosts` and `lab/.state`
+with the logs of the lab runs.
+
+To start again from new VMs and keep the logs, run `make lab-rebuild`: it deletes the VMs
+and their host keys, then runs `make lab-up`.
 
 ### Any other VM
 

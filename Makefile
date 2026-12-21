@@ -3,13 +3,65 @@ SHELL := /bin/bash
 MULTIPASS ?= multipass
 SSH_PUBKEY ?= $(HOME)/.ssh/id_ed25519.pub
 PLAYBOOK := ansible-playbook -i lab/inventory.yml
+DEPLOY := ansible-playbook --ask-vault-pass
+VENV := .venv
+TOOLS := $(VENV)/bin
 
 vm_ip = $(shell $(MULTIPASS) info $(1) 2>/dev/null | awk '/IPv4/ {print $$2; exit}' | tr -d '\r')
 LAB_IP := $(or $(call vm_ip,family-cloud),$(LAB_IP))
 LAB_BACKUP_IP := $(or $(call vm_ip,backup),$(LAB_BACKUP_IP))
 export LAB_IP LAB_BACKUP_IP
 
-.PHONY: lab-up lab-prepare lab-run lab-test lab-verify lab-destroy
+.PHONY: tools check check-quick lint hooks deploy deploy-new-data-disk new-data-disk lab-up lab-prepare lab-run lab-new-data-disk lab-test lab-verify lab-scenario-2 lab-scenario-3 lab-scenario-5 lab-scenario-6 lab-rebuild lab-destroy
+
+tools: $(VENV)/.installed
+
+$(VENV)/.installed: requirements-dev.txt
+	python3 -m venv $(VENV)
+	$(TOOLS)/pip install -q -r requirements-dev.txt
+	@touch $@
+
+check: check-quick lint
+	@echo "OK: all checks passed"
+
+lint: $(VENV)/.installed
+	@echo "--- ansible-lint"
+	@ANSIBLE_HOME="$$PWD/.ansible" $(TOOLS)/ansible-lint
+
+check-quick: $(VENV)/.installed
+	@set -eu; work=$$(mktemp -d "$${TMPDIR:-/tmp}/ansible-demo-check.XXXXXX"); \
+	trap 'rm -rf -- "$$work"' EXIT; \
+	export ANSIBLE_INVENTORY=inventories/example/hosts.yml ANSIBLE_CACHE_PLUGIN=memory \
+	  ANSIBLE_HOME="$$work/home" ANSIBLE_LOCAL_TEMP="$$work/tmp" \
+	  LAB_IP=192.0.2.10 LAB_BACKUP_IP=192.0.2.20; \
+	echo "--- syntax check"; \
+	ansible-playbook family-cloud.yml --syntax-check >/dev/null; \
+	ansible-playbook -i lab/inventory.yml lab/prepare.yml --syntax-check >/dev/null; \
+	ansible-playbook -i lab/inventory.yml lab/verify.yml --syntax-check >/dev/null; \
+	ansible-playbook restore-drill.yml --syntax-check >/dev/null; \
+	echo "--- handler names"; \
+	"$$(head -1 "$$(command -v ansible-playbook)" | sed 's/^#!//')" tests/check_handler_names.py; \
+	echo "--- render the shell scripts"; \
+	ansible-playbook tests/render-scripts.yml -e render_dir="$$work/scripts/example" >/dev/null; \
+	ansible-playbook -i lab/inventory.yml tests/render-scripts.yml -e render_dir="$$work/scripts/lab" >/dev/null; \
+	echo "--- shellcheck"; \
+	find "$$work/scripts" -name '*.sh' -print0 | xargs -0 $(TOOLS)/shellcheck; \
+	$(TOOLS)/shellcheck -x lab/scenarios/*.sh lab/scenarios/remote/*.sh .githooks/pre-commit; \
+	echo "--- ruff"; \
+	$(TOOLS)/ruff check --no-cache .
+
+hooks:
+	git config core.hooksPath .githooks
+	@echo "OK: git runs .githooks/pre-commit before each commit"
+
+deploy:
+	$(DEPLOY) family-cloud.yml --flush-cache
+
+deploy-new-data-disk:
+	$(DEPLOY) family-cloud.yml --flush-cache -e data_disk_format=true
+
+new-data-disk:
+	$(DEPLOY) family-cloud.yml --tags data_disk -e data_disk_format=true
 
 lab-up:
 	@test -f "$(SSH_PUBKEY)" || { echo "ERROR: $(SSH_PUBKEY) not found. Run: ssh-keygen -t ed25519"; exit 1; }
@@ -38,6 +90,9 @@ lab-prepare:
 lab-run:
 	$(PLAYBOOK) family-cloud.yml
 
+lab-new-data-disk:
+	$(PLAYBOOK) family-cloud.yml --tags data_disk -e data_disk_format=true
+
 lab-test:
 	@mkdir -p lab/.state
 	@set -o pipefail; $(PLAYBOOK) family-cloud.yml | tee lab/.state/second-run.log
@@ -50,6 +105,14 @@ lab-test:
 lab-verify:
 	$(PLAYBOOK) lab/verify.yml
 	$(PLAYBOOK) restore-drill.yml
+
+lab-scenario-2 lab-scenario-3 lab-scenario-5 lab-scenario-6:
+	lab/scenarios/scenario-$(@:lab-scenario-%=%).sh
+
+lab-rebuild:
+	-@for ip in $(LAB_IP) $(LAB_BACKUP_IP); do ssh-keygen -R "$$ip" >/dev/null 2>&1; done
+	-$(MULTIPASS) delete --purge family-cloud backup
+	@$(MAKE) --no-print-directory lab-up
 
 lab-destroy:
 	-@for ip in $(LAB_IP) $(LAB_BACKUP_IP); do ssh-keygen -R "$$ip" >/dev/null 2>&1; done

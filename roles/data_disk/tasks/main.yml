@@ -1,0 +1,123 @@
+---
+- name: Check the data disk before any change
+  ansible.builtin.import_tasks: preflight.yml
+
+- name: Install parted to partition the new data disk
+  ansible.builtin.apt:
+    name: parted
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: data_disk_format | bool
+  tags: [data_disk]
+
+- name: Make one partition over the whole new data disk
+  community.general.parted:
+    device: "{{ data_disk_device }}"
+    label: gpt
+    number: 1
+    name: data-disk
+    part_start: "0%"
+    part_end: "100%"
+    align: optimal
+    state: present
+  when: data_disk_format | bool
+  tags: [data_disk]
+
+- name: Wait for partition 1 of the new data disk
+  ansible.builtin.wait_for:
+    path: "{{ data_disk_partition }}"
+    timeout: 30
+  when:
+    - data_disk_format | bool
+    - not ansible_check_mode
+  tags: [data_disk]
+
+- name: Make a file system on partition 1 of the new data disk
+  community.general.filesystem:
+    dev: "{{ data_disk_partition }}"
+    fstype: "{{ data_disk_fstype }}"
+  when:
+    - data_disk_format | bool
+    - not ansible_check_mode
+  tags: [data_disk]
+
+- name: Read the file system UUID of the data disk
+  ansible.builtin.command: blkid -p -s UUID -o value {{ data_disk_partition | quote }}
+  register: data_disk_uuid
+  changed_when: false
+  failed_when: data_disk_uuid.rc not in [0, 2]
+  check_mode: false
+  tags: [data_disk]
+
+- name: Require the UUID of the data disk
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - data_disk_uuid.stdout | trim | length > 0
+    fail_msg: "{{ data_disk_partition }} has no file system UUID."
+  when: not ansible_check_mode
+  tags: [data_disk]
+
+- name: Check whether the data disk is mounted
+  ansible.builtin.command: mountpoint -q {{ data_disk_path | quote }}
+  register: data_disk_mount_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: [data_disk]
+
+- name: Create the empty data disk mountpoint
+  ansible.builtin.file:
+    path: "{{ data_disk_path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: data_disk_mount_check.rc != 0
+  tags: [data_disk]
+
+- name: Make the empty data disk mountpoint immutable
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if lsattr -d {{ data_disk_path | quote }} | awk '{print $1}' | grep -q i; then
+      echo UNCHANGED
+    else
+      chattr +i {{ data_disk_path | quote }}
+      echo CHANGED
+    fi
+  args:
+    executable: /bin/bash
+  register: data_disk_immutable
+  changed_when: data_disk_immutable.stdout == 'CHANGED'
+  when: data_disk_mount_check.rc != 0
+  tags: [data_disk]
+
+- name: Keep the data disk in fstab by UUID
+  ansible.posix.mount:
+    src: "UUID={{ data_disk_uuid.stdout | trim }}"
+    path: "{{ data_disk_path }}"
+    fstype: "{{ data_disk_fstype }}"
+    opts: "{{ data_disk_opts }}"
+    dump: 0
+    passno: 2
+    state: present
+  when: data_disk_uuid.stdout | trim | length > 0
+  notify: Reload systemd for the data disk mount
+  tags: [data_disk]
+
+- name: Reload systemd before the mount, so no stale mount unit takes the disk down
+  ansible.builtin.meta: flush_handlers
+  tags: [data_disk]
+
+- name: Mount the data disk
+  ansible.posix.mount:
+    src: "UUID={{ data_disk_uuid.stdout | trim }}"
+    path: "{{ data_disk_path }}"
+    fstype: "{{ data_disk_fstype }}"
+    opts: "{{ data_disk_opts }}"
+    dump: 0
+    passno: 2
+    state: mounted
+  when: data_disk_uuid.stdout | trim | length > 0
+  tags: [data_disk]

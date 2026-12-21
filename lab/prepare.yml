@@ -51,11 +51,33 @@
           for image in {{ lab_disk_dir }}/disk-*.img; do
             [[ -e "$image" ]] || continue
             if ! losetup -j "$image" | grep -q .; then
-              losetup --find "$image"
+              losetup --find --partscan "$image"
               echo "attached $image"
             fi
           done
+          udevadm trigger --action=change --subsystem-match=block --sysname-match='loop*'
           udevadm settle
+
+    - name: Name the lab disks in /dev/disk/by-id, as real disks are named
+      ansible.builtin.copy:
+        dest: /etc/udev/rules.d/90-lab-disks.rules
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          {% for disk in lab_disks %}
+          ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="loop[0-9]*", \
+            ATTR{loop/backing_file}=="{{ lab_disk_dir }}/disk-{{ disk.name }}.img", \
+            SYMLINK+="disk/by-id/lab-disk-{{ disk.name }}"
+          ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="partition", \
+            ATTRS{loop/backing_file}=="{{ lab_disk_dir }}/disk-{{ disk.name }}.img", \
+            SYMLINK+="disk/by-id/lab-disk-{{ disk.name }}-part%n"
+          {% endfor %}
+      register: lab_udev_rules
+      notify: Reload the udev rules
+
+    - name: Load the lab disk names before the disks are attached
+      ansible.builtin.meta: flush_handlers
 
     - name: Install the loop disk unit
       ansible.builtin.copy:
@@ -87,7 +109,7 @@
     - name: Attach the lab disks
       ansible.builtin.command: /usr/local/sbin/lab-disks
       register: lab_attach
-      changed_when: "'attached' in lab_attach.stdout"
+      changed_when: "'attached' in lab_attach.stdout or lab_udev_rules.changed"
 
     - name: Read the loop devices of the lab disks
       ansible.builtin.command: losetup -j {{ lab_disk_dir }}/disk-{{ item.name }}.img -n -O NAME
@@ -98,23 +120,67 @@
       changed_when: false
       failed_when: lab_loops.stdout | length == 0
 
+    - name: List the signatures of the lab disks
+      ansible.builtin.command: wipefs --no-act --json --output TYPE,USAGE {{ item.stdout_lines | first }}
+      loop: "{{ lab_loops.results }}"
+      loop_control:
+        label: "disk {{ item.item.name | upper }}"
+      register: lab_disk_signatures
+      changed_when: false
+
+    - name: Refuse a lab disk from before the partition layout
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - >-
+            'filesystem' not in ((item.stdout | from_json).signatures if item.stdout | trim else [])
+            | map(attribute='usage')
+        fail_msg: >-
+          Disk {{ item.item.item.name | upper }} has a file system on the whole disk, from an older lab.
+          Recreate the lab: make lab-destroy lab-up.
+      loop: "{{ lab_disk_signatures.results }}"
+      loop_control:
+        label: "disk {{ item.item.item.name | upper }}"
+
+    - name: Install parted to partition the lab disks
+      ansible.builtin.apt:
+        name: parted
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Make one partition on each lab disk, as on the real disks
+      community.general.parted:
+        device: "{{ item.stdout_lines | first }}"
+        label: gpt
+        number: 1
+        name: "lab-disk-{{ item.item.name }}"
+        state: present
+      loop: "{{ lab_loops.results }}"
+      loop_control:
+        label: "disk {{ item.item.name | upper }}"
+
+    - name: Wait for the partitions of the lab disks
+      ansible.builtin.wait_for:
+        path: "{{ item.stdout_lines | first }}p1"
+        timeout: 30
+      loop: "{{ lab_loops.results }}"
+      loop_control:
+        label: "disk {{ item.item.name | upper }}"
+
     - name: Format the lab disks with their fixed UUIDs
       community.general.filesystem:
-        dev: "{{ item.stdout_lines | first }}"
+        dev: "{{ item.stdout_lines | first }}p1"
         fstype: ext4
         opts: "-U {{ item.item.src | regex_replace('^UUID=', '') }}"
       loop: "{{ lab_loops.results }}"
       loop_control:
         label: "disk {{ item.item.name | upper }}"
 
-    - name: Mount disk A at the data path
-      ansible.posix.mount:
-        src: "{{ lab_data_disk.src }}"
-        path: "{{ lab_data_disk.path }}"
-        fstype: "{{ lab_data_disk.fstype }}"
-        opts: "{{ lab_data_disk.opts }}"
-        state: mounted
-      when: "'family_cloud' in group_names"
+  handlers:
+    - name: Reload the udev rules
+      ansible.builtin.command: udevadm control --reload
+      changed_when: true
 
 - name: Prepare the family cloud test data and repository
   hosts: family_cloud
@@ -171,20 +237,51 @@
         state: started
         daemon_reload: true
 
-    - name: Create sample photos and save their checksums
-      ansible.builtin.shell: |
-        set -euo pipefail
-        for year in {{ lab_photo_years | join(' ') }}; do
-          mkdir -p "{{ lab_data }}/photos/$year"
-          for i in $(seq -w 1 {{ lab_photos_per_year }}); do
-            head -c {{ lab_photo_size_mb }}M /dev/urandom > "{{ lab_data }}/photos/$year/IMG_$i.jpg"
-          done
-        done
-        cd {{ lab_data }}
-        find photos -type f -print0 | sort -z | xargs -0 sha256sum > {{ lab_checksum_file }}
-      args:
-        executable: /bin/bash
-        creates: "{{ lab_checksum_file }}"
+    - name: Check whether disk A is mounted
+      ansible.builtin.command: mountpoint -q {{ lab_data }}
+      register: lab_data_mounted
+      changed_when: false
+      failed_when: false
+
+    - name: Create the mountpoint of disk A
+      ansible.builtin.file:
+        path: "{{ lab_data }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      when: lab_data_mounted.rc != 0
+
+    - name: Put sample photos on disk A, which the data_disk role mounts later
+      block:
+        - name: Mount disk A for the sample photos
+          ansible.posix.mount:
+            path: "{{ lab_data }}"
+            src: "{{ lab_data_disk.src }}"
+            fstype: "{{ lab_data_disk.fstype }}"
+            state: ephemeral
+          when: lab_data_mounted.rc != 0
+
+        - name: Create sample photos and save their checksums
+          ansible.builtin.shell: |
+            set -euo pipefail
+            for year in {{ lab_photo_years | join(' ') }}; do
+              mkdir -p "{{ lab_data }}/photos/$year"
+              for i in $(seq -w 1 {{ lab_photos_per_year }}); do
+                head -c {{ lab_photo_size_mb }}M /dev/urandom > "{{ lab_data }}/photos/$year/IMG_$i.jpg"
+              done
+            done
+            cd {{ lab_data }}
+            find photos -type f -print0 | sort -z | xargs -0 sha256sum > {{ lab_checksum_file }}
+          args:
+            executable: /bin/bash
+            creates: "{{ lab_checksum_file }}"
+      always:
+        - name: Unmount disk A again
+          ansible.posix.mount:
+            path: "{{ lab_data }}"
+            state: unmounted
+          when: lab_data_mounted.rc != 0
 
     - name: Install restic to create the cold-c repository
       ansible.builtin.apt:

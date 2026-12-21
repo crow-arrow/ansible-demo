@@ -24,6 +24,8 @@ amneziawg_h2: 100000002
 amneziawg_h3: 100000003
 amneziawg_h4: 100000004
 
+data_disk_device: /dev/disk/by-id/ata-EXAMPLE_DISK_A_SERIAL0000
+
 immich_upload_location: "{{ disk_a_path }}/immich"
 immich_bind: "{{ netbird_ip }}"
 immich_timezone: "{{ base_timezone }}"
