@@ -3,6 +3,8 @@ set -euo pipefail
 backup_ip=$1
 sources=$2
 restic_bin=/var/lib/backrest/data/restic
+cold_repo=/mnt/backup-c/restic
+remote_repo="rest:http://${backup_ip}:8000/family-cloud/"
 
 load_repo_env() {
   local line
@@ -35,10 +37,9 @@ if [[ $sources == both ]]; then
   mount /mnt/backup-c
   (
     load_repo_env cold-c
-    export RESTIC_REPOSITORY=/mnt/backup-c/restic
-    "$restic_bin" snapshots --path /mnt/data </dev/null | tail -n 4
+    "$restic_bin" -r "$cold_repo" snapshots --path /mnt/data </dev/null | tail -n 4
     start=$(date +%s)
-    "$restic_bin" restore latest:/mnt/data --path /mnt/data --target /mnt/data </dev/null
+    "$restic_bin" -r "$cold_repo" restore latest:/mnt/data --path /mnt/data --target /mnt/data </dev/null
     echo "TIME restore-cold-c: $(( $(date +%s) - start ))s"
   )
   echo "=== $(date +%T) P2 step 7: unmount the cold disk"
@@ -50,13 +51,12 @@ fi
 echo "=== $(date +%T) P2 steps 8 to 10: restore remote-b on top"
 (
   load_repo_env remote-b
-  export RESTIC_REPOSITORY="rest:http://${backup_ip}:8000/family-cloud/"
   start=$(date +%s)
-  "$restic_bin" restore latest:/mnt/data --path /mnt/data --target /mnt/data \
+  "$restic_bin" -r "$remote_repo" restore latest:/mnt/data --path /mnt/data --target /mnt/data \
     --overwrite if-changed --delete </dev/null
   echo "TIME restore-remote-b: $(( $(date +%s) - start ))s"
   echo "=== $(date +%T) P2 steps 11 and 12: sizes"
-  "$restic_bin" stats latest --path /mnt/data --mode restore-size </dev/null | grep 'Total Size'
+  "$restic_bin" -r "$remote_repo" stats latest --path /mnt/data --mode restore-size </dev/null | grep 'Total Size'
 )
 du -sh --apparent-size /mnt/data
 echo "TIME P2: $(( $(date +%s) - p2_start ))s"
