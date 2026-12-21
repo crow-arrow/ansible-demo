@@ -1,15 +1,16 @@
 ---
 - name: Pre-flight checks before any change
-  hosts: family_cloud
+  hosts: family_cloud:backup_server
   become: true
   gather_facts: false
+  any_errors_fatal: true
 
   tasks:
-    - name: Check the data disk
+    - name: Check the disk of each host
       ansible.builtin.import_role:
-        name: data_disk
+        name: disk_preparation
         tasks_from: preflight.yml
-      tags: [data_disk]
+      tags: [disk_preparation]
 
 - name: Base and overlay
   hosts: family_cloud:backup_server
@@ -29,8 +30,8 @@
   become: true
 
   roles:
-    - role: data_disk
-      tags: [data_disk]
+    - role: disk_preparation
+      tags: [disk_preparation]
     - role: docker
       tags: [docker]
     - role: amneziawg
@@ -52,6 +53,8 @@
   become: true
 
   roles:
+    - role: disk_preparation
+      tags: [disk_preparation]
     - role: backup_server
       tags: [backup_server]
     - role: beszel

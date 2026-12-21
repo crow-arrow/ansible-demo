@@ -1,0 +1,3 @@
+---
+disk_preparation_partition: "{{ disk_preparation_device }}-part1"
+disk_preparation_new_disk: "{{ disk_preparation_format | length > 0 and disk_preparation_format == disk_preparation_device }}"

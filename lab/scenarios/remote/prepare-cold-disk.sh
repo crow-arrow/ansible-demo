@@ -4,7 +4,7 @@ disk=/dev/disk/by-id/$1
 start=$(date +%s)
 
 echo "=== $(date +%T) P7 step 3: GPT with one partition"
-parted --script "$disk" mklabel gpt mkpart backup-disk ext4 0% 100%
+parted --script "$disk" mklabel gpt mkpart backup-c ext4 0% 100%
 udevadm settle
 echo "=== $(date +%T) P7 step 4: the partition"
 ls -l "$disk-part1"

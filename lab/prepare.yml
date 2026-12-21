@@ -8,7 +8,7 @@
     lab_disk_dir: /var/lib/lab
     lab_disk_size: 2G
     lab_disks: >-
-      {{ [{'name': 'b', 'src': backup_server_disk.src}] if 'backup_server' in group_names
+      {{ [{'name': 'b', 'src': 'UUID=' ~ disk_b_uuid}] if 'backup_server' in group_names
          else [{'name': 'a', 'src': lab_data_disk.src},
                {'name': 'c', 'src': (backrest_fstab_mounts | first).src}] }}
 
@@ -252,7 +252,7 @@
         mode: "0755"
       when: lab_data_mounted.rc != 0
 
-    - name: Put sample photos on disk A, which the data_disk role mounts later
+    - name: Put sample photos on disk A, which the disk_preparation role mounts later
       block:
         - name: Mount disk A for the sample photos
           ansible.posix.mount:

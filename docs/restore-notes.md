@@ -81,27 +81,31 @@ preliminary until a run on real hosts. The values of your hosts are in
 - **An immutable mountpoint for the data disk.** The line in `/etc/fstab` has `nofail`,
   so the host starts without the disk. Immich restarts by itself. On an empty mountpoint it
   would write to the system disk. `chattr +i` makes this write fail, as for the cold disk.
-  The `data_disk` role sets it while the disk is not mounted: on the first deploy and
-  after a disk change. It cannot see the attribute under a mounted disk, so on a host
-  that had the disk mounted before the role, check it once by hand: bind `/` to a
-  temporary directory and run `lsattr -d` on the mountpoint there.
+  The `disk_preparation` role checks it on every run. Under a mounted disk it binds `/`
+  to a temporary directory, without the disks mounted on it, and checks the mountpoint
+  there, so a host that had the disk mounted before the role gets it too. The remote
+  backup disk gets the same mountpoint, so rest-server cannot write snapshots to the
+  system disk.
 - **Files in the unmounted mountpoint stop the run.** Such files were written while the data
   disk was missing, for example uploads. The mount would hide them. The playbook stops
   before any change and lists some of them. Move them out, then run it again.
 - **The data disk by its ID, the file system by its UUID.** The inventory names the whole
   disk in `/dev/disk/by-id/`. The file system is on its partition 1. The playbook reads the
   UUID of that file system and writes it to `/etc/fstab`. A replaced disk needs only a new
-  `data_disk_device`.
+  `disk_preparation_device`. The remote backup disk works the same way.
 - **A partition, not a file system on the whole disk.** A disk without a partition table
   looks empty to installers and disk tools, which offer to initialize it. A GPT with one
   partition marks the disk as used. All three disks have this layout: the playbook makes
-  it on a new data disk and accepts no other; procedure P7 makes it on a new remote
-  backup disk or cold disk. The roles of these two disks mount them by UUID, so a disk
-  from before P7, with a file system on the whole disk, still works.
-- **The format flag only on the command line.** `make deploy-new-data-disk` and
-  `make new-data-disk` give
-  `-e data_disk_format=true`, which makes a partition and a file system on a new disk. In
-  the inventory it would stay on for every later run. The playbook checks the disk in its first play, before any change, and refuses a disk with a file
+  it on a new data disk and a new remote backup disk and accepts no other; procedure P7
+  makes it on a new cold disk. The `backrest` role mounts the cold disk by UUID, so a cold
+  disk from before P7, with a file system on the whole disk, still works. A remote backup
+  disk with a file system on the whole disk stops the playbook: move its repository to a
+  partitioned disk first.
+- **The format flag only on the command line.** `make deploy-new-disk` and
+  `make new-disk` give `-e disk_preparation_format=<disk>`, which makes a partition and a
+  file system on the new disk of the host that has this `disk_preparation_device`, and on
+  no other disk. A path that no host has stops the run. In the inventory the flag would
+  stay on for every later run. The playbook checks the disk in its first play, before any change, and refuses a disk with a file
   system or a partition table. Erasing a disk stays a manual step (`wipefs`).
 - **The owner of a new `cold-c`.** Backrest runs as the user `backup`. A repository made by
   root cannot get a lock, and the orchestrator run fails. The playbook does not change the
@@ -181,3 +185,8 @@ Preliminary values: the time of the commands, without the time to read and type 
 | 2026-12-20 | 6. The cold disk fails, with P7 | 318 MiB | about 1.5 min | P7 1 s, `restic init` 4 s, P5 50 s, orchestrator run 15 s | Pass. P7 with `parted` on the new disk C, `cold-c` on partition 1, new UUID and GUID in the inventory; `weekly-c` success, restore drill passes. |
 | 2026-12-20 | 5. The backup server is lost, with P7 | 318 MiB | about 3 min plus the new VM | P7 1 s, P5 62 s, first `nightly-b` 7 s | Pass. P7 with `parted` on the new disk B; `forget` from the family cloud host gets HTTP 403, the server deletes the test snapshot; restore drill passes. |
 | 2026-12-21 | A start of the family cloud host without the data disk | - | - | - | Pass. Disk A image taken away, then a reboot: the host comes up (`degraded`), `/mnt/data` is not mounted and stays empty and immutable, `immich_server` does not start (`mkdir /mnt/data/immich: operation not permitted`), Backrest runs, the `immich` check sends a fail ping and `beszel` a success ping. Disk A back, then a reboot: the disk is mounted and Immich answers without a deploy. Script `make lab-boot-without-data-disk`. |
+| 2026-12-21 | 2. The data disk fails, with the `disk_preparation` role | 443 MiB | about 1 min | `make lab-new-disk DISK=...` 8 s, `cold-c` 2 s, then `remote-b` under 1 s, database 16 s | Pass. Without the flag the role stops in pre-flight; a flag with a disk that no host has (`lab-disk-x`) stops the run before any change; the flag with `lab-disk-a` formats only disk A; a second run with the flag refuses the disk. Restore drill passes, the next deploy changes nothing. |
+| 2026-12-21 | 3. The family cloud host is lost, with the `disk_preparation` role | 443 MiB | about 6 min, of it 2 min deploy | `remote-b` 2 s, database 17 s | Pass. Full deploy with `-e disk_preparation_format=/dev/disk/by-id/lab-disk-a` (`make deploy-new-disk`) on both hosts: only disk A formatted, disk B unchanged. Orchestrator run 20 s, restore drill passes. |
+| 2026-12-21 | 5. The backup server is lost, with the `disk_preparation` role | 443 MiB | about 2 min plus the new VM | P5 with the new disk 67 s, first `nightly-b` 8 s | Pass. No P7: the deploy with `-e disk_preparation_format=/dev/disk/by-id/lab-disk-b` partitions, formats and mounts the new disk B by UUID over an immutable mountpoint. `forget` from the family cloud host is refused, the server deletes the test snapshot; restore drill passes. |
+| 2026-12-21 | 6. The cold disk fails, with P7 for the cold disk only | 443 MiB | about 1.5 min | P7 1 s, `restic init` 4 s, orchestrator run 15 s | Pass. P7 with `parted` (partition `backup-c`) on the new disk C, new UUID and GUID in the inventory; `weekly-c` success, restore drill passes. |
+| 2026-12-21 | `chattr +i` under a mounted disk | - | - | - | Pass. Attribute removed by hand under the mounted disk B (bind mount of `/`); `--tags disk_preparation` sets it again (`changed=1` on the backup server only), the next run changes nothing; no bind mount or temporary directory left, rest-server keeps running. |

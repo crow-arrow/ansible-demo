@@ -1,0 +1,184 @@
+---
+- name: Require the whole disk by its name in /dev/disk/by-id
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - disk_preparation_device is match('^/dev/disk/by-id/[^/]+$')
+      - disk_preparation_device is not search('-part[0-9]+$')
+    fail_msg: >-
+      Set disk_preparation_device to the whole disk in /dev/disk/by-id/, without -partN,
+      for example /dev/disk/by-id/ata-<model>_<serial>. The role uses its partition 1.
+      Other names can point to another disk after a reboot.
+  tags: [disk_preparation]
+
+- name: Require a mountpoint for the disk
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - disk_preparation_path is match('^/[^/]')
+    fail_msg: "Set disk_preparation_path to the absolute mountpoint of {{ disk_preparation_device }}, for example /mnt/data."
+  tags: [disk_preparation]
+
+- name: Require the format flag to name a disk of a host in the inventory
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - disk_preparation_format in (groups['all'] | map('extract', hostvars) | map(attribute='disk_preparation_device', default='') | list)
+    fail_msg: >-
+      disk_preparation_format is {{ disk_preparation_format }}, but no host in the inventory has
+      this disk_preparation_device. Nothing was changed. Give the new disk exactly as the
+      inventory names it, or fix disk_preparation_device first.
+  when: disk_preparation_format | length > 0
+  run_once: true
+  tags: [disk_preparation]
+
+- name: Find the disk
+  ansible.builtin.stat:
+    path: "{{ disk_preparation_device }}"
+    follow: true
+    get_checksum: false
+  register: disk_preparation_stat
+  tags: [disk_preparation]
+
+- name: Require the disk to be attached
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - disk_preparation_stat.stat.exists
+      - disk_preparation_stat.stat.isblk | default(false)
+    fail_msg: "{{ disk_preparation_device }} is not attached to {{ inventory_hostname }}. Attach the disk or fix disk_preparation_device."
+  tags: [disk_preparation]
+
+- name: List the signatures on the whole disk
+  ansible.builtin.command: wipefs --no-act --json --output UUID,TYPE,USAGE {{ disk_preparation_device | quote }}
+  register: disk_preparation_wipefs
+  changed_when: false
+  check_mode: false
+  tags: [disk_preparation]
+
+- name: Keep the signatures of the whole disk
+  ansible.builtin.set_fact:
+    disk_preparation_signatures: "{{ (disk_preparation_wipefs.stdout | from_json).signatures if disk_preparation_wipefs.stdout | trim else [] }}"
+  tags: [disk_preparation]
+
+- name: Refuse to format a disk that is not empty
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - disk_preparation_signatures | length == 0
+    fail_msg: >-
+      disk_preparation_format names {{ disk_preparation_device }}, but the disk is not empty:
+      {{ disk_preparation_signatures | map(attribute='type') | join(', ') }}.
+      Nothing was changed. If this is the new disk, erase it by hand with wipefs, then re-run.
+      If not, run without -e disk_preparation_format (make deploy) or fix disk_preparation_device.
+  when: disk_preparation_new_disk | bool
+  tags: [disk_preparation]
+
+- name: Find partition 1 of the disk
+  ansible.builtin.stat:
+    path: "{{ disk_preparation_partition }}"
+    follow: true
+    get_checksum: false
+  register: disk_preparation_partition_stat
+  when: not (disk_preparation_new_disk | bool)
+  tags: [disk_preparation]
+
+- name: Require partition 1 on the disk
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - disk_preparation_partition_stat.stat.exists
+      - disk_preparation_partition_stat.stat.isblk | default(false)
+    fail_msg: >-
+      {{ disk_preparation_device }} has no partition 1 ({{ disk_preparation_partition }}).
+      Found on the whole disk: {{ disk_preparation_signatures | map(attribute='type') | join(', ') or 'nothing' }}.
+      For a new, empty disk run once with -e disk_preparation_format={{ disk_preparation_device }}
+      (make new-disk DISK=... or make deploy-new-disk DISK=...).
+      A file system on the whole disk, without a partition table, is not supported.
+  when: not (disk_preparation_new_disk | bool)
+  tags: [disk_preparation]
+
+- name: List the signatures on partition 1 of the disk
+  ansible.builtin.command: wipefs --no-act --json --output UUID,TYPE,USAGE {{ disk_preparation_partition | quote }}
+  register: disk_preparation_partition_wipefs
+  changed_when: false
+  check_mode: false
+  when: not (disk_preparation_new_disk | bool)
+  tags: [disk_preparation]
+
+- name: Keep the signatures of partition 1
+  ansible.builtin.set_fact:
+    disk_preparation_partition_signatures: >-
+      {{ (disk_preparation_partition_wipefs.stdout | from_json).signatures if disk_preparation_partition_wipefs.stdout | trim else [] }}
+  when: not (disk_preparation_new_disk | bool)
+  tags: [disk_preparation]
+
+- name: Require one file system on partition 1
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - disk_preparation_partition_signatures | length == 1
+      - disk_preparation_partition_signatures[0].usage == 'filesystem'
+      - disk_preparation_partition_signatures[0].type == disk_preparation_fstype
+    fail_msg: >-
+      {{ disk_preparation_partition }} has no {{ disk_preparation_fstype }} file system
+      (found: {{ disk_preparation_partition_signatures | map(attribute='type') | join(', ') or 'nothing' }}).
+      Nothing was changed.
+  when: not (disk_preparation_new_disk | bool)
+  tags: [disk_preparation]
+
+- name: Read the file system mounted at the disk path
+  ansible.builtin.command: findmnt -n -o UUID --mountpoint {{ disk_preparation_path | quote }}
+  register: disk_preparation_mounted_uuid
+  changed_when: false
+  failed_when: disk_preparation_mounted_uuid.rc not in [0, 1]
+  check_mode: false
+  tags: [disk_preparation]
+
+- name: Look for files in the unmounted disk mountpoint
+  ansible.builtin.find:
+    paths: "{{ disk_preparation_path }}"
+    hidden: true
+    file_type: any
+    recurse: false
+  register: disk_preparation_stray_files
+  when: disk_preparation_mounted_uuid.rc != 0
+  tags: [disk_preparation]
+
+- name: Refuse to mount the disk over files on the system disk
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - disk_preparation_stray_files.matched | default(0) == 0
+    fail_msg: >-
+      {{ disk_preparation_path }} is not mounted, but it has {{ disk_preparation_stray_files.matched }} entries on the
+      system disk, for example: {{ (disk_preparation_stray_files.files | map(attribute='path') | list)[:5] | join(', ') }}.
+      They were written while the disk was missing, and the mount would hide them.
+      Nothing was changed. Move them out of {{ disk_preparation_path }} (they can be data to keep), then re-run.
+  when: disk_preparation_mounted_uuid.rc != 0
+  tags: [disk_preparation]
+
+- name: Refuse to format while a disk is mounted at the disk path
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - disk_preparation_mounted_uuid.rc != 0
+    fail_msg: >-
+      disk_preparation_format names {{ disk_preparation_device }}, but a file system is mounted at
+      {{ disk_preparation_path }}. Nothing was changed. A new disk has no file system to mount:
+      drop -e disk_preparation_format or unmount {{ disk_preparation_path }}.
+  when: disk_preparation_new_disk | bool
+  tags: [disk_preparation]
+
+- name: Refuse another disk mounted at the disk path
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - disk_preparation_mounted_uuid.stdout | trim == disk_preparation_partition_signatures[0].uuid
+    fail_msg: >-
+      {{ disk_preparation_path }} is mounted from another file system ({{ disk_preparation_mounted_uuid.stdout | trim }}),
+      not from {{ disk_preparation_partition }}. Unmount it or fix disk_preparation_device, then re-run.
+  when:
+    - not (disk_preparation_new_disk | bool)
+    - disk_preparation_mounted_uuid.rc == 0
+  tags: [disk_preparation]

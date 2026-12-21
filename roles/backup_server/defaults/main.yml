@@ -19,11 +19,8 @@ backup_server_bin: /usr/local/bin/rest-server
 backup_server_user: restic
 backup_server_group: restic
 
-# Disk that holds the repositories. Mounted at boot (no noauto): clients push
-# at any time. Leave empty when the mount is managed elsewhere; the role still
-# refuses to run unless backup_server_mount is a mount point.
-# backup_server_disk: { src: "UUID=00000000-0000-0000-0000-000000000000", fstype: ext4, opts: "defaults,nofail" }
-backup_server_disk: {}
+# Mountpoint of the remote backup disk. The disk_preparation role mounts it;
+# this role refuses to run unless it is a mount point.
 backup_server_mount: /mnt/backup-b
 backup_server_data_dir: "{{ backup_server_mount }}/restic"
 

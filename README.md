@@ -178,16 +178,21 @@ ansible-vault encrypt inventories/prod/group_vars/*/vault.yml
 ansible-playbook family-cloud.yml --ask-vault-pass
 ```
 
-`make deploy` runs the same with a fresh fact cache. A data disk that has its file system
-and is not mounted is mounted by this run. For a new, empty data disk:
+`make deploy` runs the same with a fresh fact cache. A data disk or remote backup disk that
+has its file system and is not mounted is mounted by this run. For a new, empty data disk
+or remote backup disk, set its `disk_preparation_device` in the inventory, then:
 
-- `make deploy-new-data-disk`: the whole run, and the new disk gets a GPT, one partition
-  and ext4 first. For a new host with a new disk.
-- `make new-data-disk`: only the disk, the services stay as they are (`--tags data_disk`).
-  For a disk replaced on a running host, see [RESTORE.md](RESTORE.md#2-the-data-disk-fails).
+- `make deploy-new-disk DISK=/dev/disk/by-id/<disk-id>`: the whole run, and the new disk
+  gets a GPT, one partition and ext4 first. For a new host with a new disk.
+- `make new-disk DISK=/dev/disk/by-id/<disk-id>`: only the disks, the services stay as they
+  are (`--tags disk_preparation`). For a disk replaced on a running host, see
+  [RESTORE.md](RESTORE.md#2-the-data-disk-fails).
 
-Both give `-e data_disk_format=true`. The flag exists only in these targets: never put
-`data_disk_format` into the inventory.
+Both give `-e disk_preparation_format=<DISK>`. Only the host whose `disk_preparation_device`
+is this path formats its disk; when no host has it, the run stops before any change. The
+flag exists only in these targets: never put `disk_preparation_format` into the inventory.
+The cold disk is not in the role: it is attached only for a backup, and a deploy must pass
+without it. Prepare it by hand ([P7](RESTORE.md#p7-prepare-a-new-cold-disk)).
 
 `family-cloud.yml` sets up base, firewall and Netbird on both hosts first: services bind to
 the overlay address, and each host needs the other's. Then the family cloud host (the hub
@@ -203,7 +208,7 @@ ansible-playbook family-cloud.yml --ask-vault-pass --limit backup_server --tags 
 | Role | What it does |
 |---|---|
 | `base` | Admin user, key-only SSH, sudo, sysctl hardening, fail2ban, unattended upgrades |
-| `data_disk` | The data disk: checked before any change, mounted by UUID with `nofail` over an immutable mountpoint, a new disk gets a GPT, one partition and ext4 only with `-e data_disk_format=true` |
+| `disk_preparation` | The data disk and the remote backup disk: checked before any change, mounted by UUID with `nofail` over an immutable mountpoint, a new disk gets a GPT, one partition and ext4 only with `-e disk_preparation_format=<disk>` |
 | `docker` | Docker engine from the official apt repository |
 | `ufw` | Default-deny firewall; SSH rate-limited, other ports from `ufw_rules` |
 | `netbird` | Netbird client from the official apt repository, joins with a setup key |
