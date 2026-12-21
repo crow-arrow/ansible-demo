@@ -49,6 +49,9 @@ jobs:
           ansible-playbook -i lab/inventory.yml lab/verify.yml --syntax-check
           ansible-playbook restore-drill.yml --syntax-check
 
+      - name: Handler names are unique across roles
+        run: python tests/check_handler_names.py
+
       - name: ansible-lint
         run: ansible-lint
 
@@ -61,7 +64,9 @@ jobs:
           ansible-playbook -i lab/inventory.yml tests/render-scripts.yml -e render_dir="$RUNNER_TEMP/scripts/lab"
 
       - name: shellcheck
-        run: find "$RUNNER_TEMP/scripts" -name '*.sh' -print0 | xargs -0 shellcheck
+        run: |
+          find "$RUNNER_TEMP/scripts" -name '*.sh' -print0 | xargs -0 shellcheck
+          shellcheck -x lab/scenarios/*.sh lab/scenarios/remote/*.sh .githooks/pre-commit
 
       - name: ruff
         run: ruff check --no-cache .

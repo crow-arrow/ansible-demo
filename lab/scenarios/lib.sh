@@ -1,0 +1,101 @@
+#!/bin/bash
+set -euo pipefail
+
+scenarios_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+repo_dir=$(cd "$scenarios_dir/../.." && pwd)
+cd "$repo_dir"
+
+run_dir="$repo_dir/lab/.state/scenarios/$(basename "$0" .sh)-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$run_dir"
+exec > >(tee -a "$run_dir/run.log") 2>&1
+scenario_start=$(date +%s)
+
+log() {
+  echo "=== $(date +%T) $*"
+}
+
+report_error() {
+  log "ERROR: $(basename "$0") stopped with exit code $1 at line $2, log in $run_dir"
+}
+
+set -E
+trap 'report_error $? $LINENO' ERR
+
+vm_ip() {
+  multipass info "$1" | awk '/IPv4/ {print $2; exit}' | tr -d '\r'
+}
+
+refresh_ips() {
+  LAB_IP=$(vm_ip family-cloud)
+  LAB_BACKUP_IP=$(vm_ip backup)
+  export LAB_IP LAB_BACKUP_IP
+}
+
+on_vm() {
+  local vm=$1 script=$2
+  shift 2
+  ssh -o BatchMode=yes "ubuntu@$(vm_ip "$vm")" "sudo bash -s --$(printf ' %q' "$@")" \
+    < "$scenarios_dir/remote/$script"
+}
+
+copy_secret_to_vm() {
+  ssh -o BatchMode=yes "ubuntu@$(vm_ip "$1")" \
+    'f=$(sudo mktemp /var/tmp/lab-secret.XXXXXX); sudo tee "$f" >/dev/null; echo "$f"'
+}
+
+lab_var() {
+  sed -n "s/^$2: //p" "lab/group_vars/$1.yml"
+}
+
+on_vm_result() {
+  local out=$run_dir/$2.out
+  on_vm "$@" | tee "$out"
+  vm_result=$(result_of < "$out")
+  if [[ -z $vm_result ]]; then
+    log "ERROR: $2 printed no RESULT line"
+    return 1
+  fi
+}
+
+lab_test_password() {
+  sed -n 's/^lab_test_password: "\(.*\)"$/\1/p' lab/group_vars/lab.yml
+}
+
+result_of() {
+  sed -n 's/^RESULT //p' | tail -n 1
+}
+
+playbook() {
+  refresh_ips
+  ansible-playbook -i lab/inventory.yml "$@"
+}
+
+expect_failure() {
+  if "$@"; then
+    log "ERROR: this step should have failed: $*"
+    exit 1
+  fi
+  log "OK: the step failed as expected"
+}
+
+lose_vm() {
+  local ip
+  ip=$(vm_ip "$1")
+  ssh-keygen -R "$ip" >/dev/null 2>&1 || true
+  multipass delete --purge "$1"
+  log "$1 is lost"
+}
+
+rebuild_lab_vms() {
+  make --no-print-directory lab-up
+  refresh_ips
+}
+
+finish() {
+  log "back to the lab baseline: deploy without overrides, then make lab-test"
+  playbook family-cloud.yml
+  make --no-print-directory lab-test
+  log "DONE: $(basename "$0" .sh) passed in $(( $(date +%s) - scenario_start ))s, log in $run_dir"
+}
+
+refresh_ips

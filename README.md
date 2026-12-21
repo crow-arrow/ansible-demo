@@ -220,6 +220,12 @@ listen on `127.0.0.1` or the overlay only.
 
 ## How to test
 
+`make check` runs the checks of the CI without a VM: syntax check, unique handler names
+across roles, the rendered shell scripts through shellcheck, ruff, and ansible-lint.
+`make check-quick` is the same without ansible-lint, the slowest step. `make hooks` makes
+git run `make check-quick` before each commit (`.githooks/pre-commit`); ansible-lint runs
+in the CI.
+
 The lab is two throwaway Ubuntu 24.04 VMs made with [Multipass](https://canonical.com/multipass):
 `family-cloud` and `backup` stand in for the family cloud host and the backup server. It
 works the same on macOS, Linux and Windows. The lab uses public test values from
@@ -345,6 +351,12 @@ What to expect:
   cold-c`. It takes a few minutes: the alerts come after the agent has been down a minute.
 - `make lab-verify` runs only the scenarios and the restore drill again, without the
   second deploy.
+- `make lab-scenario-2`, `-3`, `-5` and `-6` run a restore scenario of
+  [RESTORE.md](RESTORE.md) in the lab: they make the failure (a new empty disk, a lost
+  VM), run the steps of the scenario, put the lab back to its fixed disk UUIDs and end
+  with `make lab-test`. The scripts are in `lab/scenarios/`, the logs in
+  `lab/.state/scenarios/`. Each takes 5 to 15 minutes. When a step in RESTORE.md
+  changes, change its script in the same commit.
 
 ### 3. Clean up
 
@@ -352,7 +364,11 @@ What to expect:
 make lab-destroy
 ```
 
-This deletes both VMs and their SSH host keys in `~/.ssh/known_hosts`.
+This deletes both VMs, their SSH host keys in `~/.ssh/known_hosts` and `lab/.state`
+with the logs of the lab runs.
+
+To start again from new VMs and keep the logs, run `make lab-rebuild`: it deletes the VMs
+and their host keys, then runs `make lab-up`.
 
 ### Any other VM
 

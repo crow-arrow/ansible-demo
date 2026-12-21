@@ -10,7 +10,40 @@ LAB_IP := $(or $(call vm_ip,family-cloud),$(LAB_IP))
 LAB_BACKUP_IP := $(or $(call vm_ip,backup),$(LAB_BACKUP_IP))
 export LAB_IP LAB_BACKUP_IP
 
-.PHONY: deploy deploy-new-data-disk new-data-disk lab-up lab-prepare lab-run lab-new-data-disk lab-test lab-verify lab-destroy
+.PHONY: check check-quick lint hooks deploy deploy-new-data-disk new-data-disk lab-up lab-prepare lab-run lab-new-data-disk lab-test lab-verify lab-scenario-2 lab-scenario-3 lab-scenario-5 lab-scenario-6 lab-rebuild lab-destroy
+
+check: check-quick lint
+	@echo "OK: all checks passed"
+
+lint:
+	@echo "--- ansible-lint"
+	@ANSIBLE_HOME="$$PWD/.ansible" ansible-lint
+
+check-quick:
+	@set -eu; work=$$(mktemp -d "$${TMPDIR:-/tmp}/ansible-demo-check.XXXXXX"); \
+	trap 'rm -rf -- "$$work"' EXIT; \
+	export ANSIBLE_INVENTORY=inventories/example/hosts.yml ANSIBLE_CACHE_PLUGIN=memory \
+	  ANSIBLE_HOME="$$work/home" ANSIBLE_LOCAL_TEMP="$$work/tmp" \
+	  LAB_IP=192.0.2.10 LAB_BACKUP_IP=192.0.2.20; \
+	echo "--- syntax check"; \
+	ansible-playbook family-cloud.yml --syntax-check >/dev/null; \
+	ansible-playbook -i lab/inventory.yml lab/prepare.yml --syntax-check >/dev/null; \
+	ansible-playbook -i lab/inventory.yml lab/verify.yml --syntax-check >/dev/null; \
+	ansible-playbook restore-drill.yml --syntax-check >/dev/null; \
+	echo "--- handler names"; \
+	"$$(head -1 "$$(command -v ansible-playbook)" | sed 's/^#!//')" tests/check_handler_names.py; \
+	echo "--- render the shell scripts"; \
+	ansible-playbook tests/render-scripts.yml -e render_dir="$$work/scripts/example" >/dev/null; \
+	ansible-playbook -i lab/inventory.yml tests/render-scripts.yml -e render_dir="$$work/scripts/lab" >/dev/null; \
+	echo "--- shellcheck"; \
+	find "$$work/scripts" -name '*.sh' -print0 | xargs -0 shellcheck; \
+	shellcheck -x lab/scenarios/*.sh lab/scenarios/remote/*.sh .githooks/pre-commit; \
+	echo "--- ruff"; \
+	ruff check --no-cache .
+
+hooks:
+	git config core.hooksPath .githooks
+	@echo "OK: git runs .githooks/pre-commit before each commit"
 
 deploy:
 	$(DEPLOY) family-cloud.yml --flush-cache
@@ -63,6 +96,14 @@ lab-test:
 lab-verify:
 	$(PLAYBOOK) lab/verify.yml
 	$(PLAYBOOK) restore-drill.yml
+
+lab-scenario-2 lab-scenario-3 lab-scenario-5 lab-scenario-6:
+	lab/scenarios/scenario-$(@:lab-scenario-%=%).sh
+
+lab-rebuild:
+	-@for ip in $(LAB_IP) $(LAB_BACKUP_IP); do ssh-keygen -R "$$ip" >/dev/null 2>&1; done
+	-$(MULTIPASS) delete --purge family-cloud backup
+	@$(MAKE) --no-print-directory lab-up
 
 lab-destroy:
 	-@for ip in $(LAB_IP) $(LAB_BACKUP_IP); do ssh-keygen -R "$$ip" >/dev/null 2>&1; done
