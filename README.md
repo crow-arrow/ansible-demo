@@ -222,7 +222,10 @@ listen on `127.0.0.1` or the overlay only.
 
 `make check` runs the checks of the CI without a VM: syntax check, unique handler names
 across roles, the rendered shell scripts through shellcheck, ruff, and ansible-lint.
-`make check-quick` is the same without ansible-lint, the slowest step. `make hooks` makes
+`make check-quick` is the same without ansible-lint, the slowest step. Both use ansible-lint,
+shellcheck and ruff from `.venv`, in the versions of `requirements-dev.txt` that the CI
+installs too; `make tools` makes the venv, and the checks make it again when the file
+changes. `make hooks` makes
 git run `make check-quick` before each commit (`.githooks/pre-commit`); ansible-lint runs
 in the CI.
 

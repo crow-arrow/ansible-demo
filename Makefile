@@ -4,22 +4,31 @@ MULTIPASS ?= multipass
 SSH_PUBKEY ?= $(HOME)/.ssh/id_ed25519.pub
 PLAYBOOK := ansible-playbook -i lab/inventory.yml
 DEPLOY := ansible-playbook --ask-vault-pass
+VENV := .venv
+TOOLS := $(VENV)/bin
 
 vm_ip = $(shell $(MULTIPASS) info $(1) 2>/dev/null | awk '/IPv4/ {print $$2; exit}' | tr -d '\r')
 LAB_IP := $(or $(call vm_ip,family-cloud),$(LAB_IP))
 LAB_BACKUP_IP := $(or $(call vm_ip,backup),$(LAB_BACKUP_IP))
 export LAB_IP LAB_BACKUP_IP
 
-.PHONY: check check-quick lint hooks deploy deploy-new-data-disk new-data-disk lab-up lab-prepare lab-run lab-new-data-disk lab-test lab-verify lab-scenario-2 lab-scenario-3 lab-scenario-5 lab-scenario-6 lab-rebuild lab-destroy
+.PHONY: tools check check-quick lint hooks deploy deploy-new-data-disk new-data-disk lab-up lab-prepare lab-run lab-new-data-disk lab-test lab-verify lab-scenario-2 lab-scenario-3 lab-scenario-5 lab-scenario-6 lab-rebuild lab-destroy
+
+tools: $(VENV)/.installed
+
+$(VENV)/.installed: requirements-dev.txt
+	python3 -m venv $(VENV)
+	$(TOOLS)/pip install -q -r requirements-dev.txt
+	@touch $@
 
 check: check-quick lint
 	@echo "OK: all checks passed"
 
-lint:
+lint: $(VENV)/.installed
 	@echo "--- ansible-lint"
-	@ANSIBLE_HOME="$$PWD/.ansible" ansible-lint
+	@ANSIBLE_HOME="$$PWD/.ansible" $(TOOLS)/ansible-lint
 
-check-quick:
+check-quick: $(VENV)/.installed
 	@set -eu; work=$$(mktemp -d "$${TMPDIR:-/tmp}/ansible-demo-check.XXXXXX"); \
 	trap 'rm -rf -- "$$work"' EXIT; \
 	export ANSIBLE_INVENTORY=inventories/example/hosts.yml ANSIBLE_CACHE_PLUGIN=memory \
@@ -36,10 +45,10 @@ check-quick:
 	ansible-playbook tests/render-scripts.yml -e render_dir="$$work/scripts/example" >/dev/null; \
 	ansible-playbook -i lab/inventory.yml tests/render-scripts.yml -e render_dir="$$work/scripts/lab" >/dev/null; \
 	echo "--- shellcheck"; \
-	find "$$work/scripts" -name '*.sh' -print0 | xargs -0 shellcheck; \
-	shellcheck -x lab/scenarios/*.sh lab/scenarios/remote/*.sh .githooks/pre-commit; \
+	find "$$work/scripts" -name '*.sh' -print0 | xargs -0 $(TOOLS)/shellcheck; \
+	$(TOOLS)/shellcheck -x lab/scenarios/*.sh lab/scenarios/remote/*.sh .githooks/pre-commit; \
 	echo "--- ruff"; \
-	ruff check --no-cache .
+	$(TOOLS)/ruff check --no-cache .
 
 hooks:
 	git config core.hooksPath .githooks

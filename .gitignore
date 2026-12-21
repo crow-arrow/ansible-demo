@@ -7,3 +7,4 @@ inventories/*
 
 lab/.state/
 __pycache__/
+.venv/
