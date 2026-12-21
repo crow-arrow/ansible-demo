@@ -1,0 +1,9 @@
+[Unit]
+Description=Check each week whether the restore drill is due
+
+[Timer]
+OnCalendar={{ restore_drill_on_calendar }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

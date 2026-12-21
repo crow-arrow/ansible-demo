@@ -167,7 +167,7 @@ drill_repo() {
   rm -rf --one-file-system -- "$dir"
 }
 
-if [[ "${1:-}" == "--after-backup" ]]; then
+if [[ "${1:-}" == "--if-due" ]]; then
   if [[ -n "$(find "$STAMP" -mtime "-${INTERVAL_DAYS}" 2>/dev/null)" ]]; then
     echo "restore drill not due: passed on $(date -r "$STAMP" -I), every ${INTERVAL_DAYS} days"
     exit "$EXIT_NOT_DUE"
@@ -176,6 +176,7 @@ if [[ "${1:-}" == "--after-backup" ]]; then
   echo "restore drill due: restore-drill.service started"
   exit 0
 fi
+[[ "$#" -eq 0 ]] || die "unknown argument: $1. Use --if-due, or no argument to run the drill now"
 
 [[ "$(id -u)" -eq 0 ]] || die "run as root"
 trap cleanup EXIT

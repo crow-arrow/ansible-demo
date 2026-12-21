@@ -1,7 +1,8 @@
 ---
 # Restore drill: proves that the backups can be restored, for every
 # repository in backrest_repos. Installed by family-cloud.yml, run after
-# weekly-c when it is due, or now by restore-drill.yml. What runs on the host:
+# weekly-c when it is due, by its own timer when there is no cold disk, or
+# now by restore-drill.yml. What runs on the host:
 # templates/restore-drill.sh.j2 and files/restore-drill.py.
 
 # Share of the repository data that 'restic check' reads.
@@ -25,7 +26,16 @@ restore_drill_lock: "{{ backrest_orchestrator_lock | default('/run/backrest-orch
 # backrest_orchestrator_handoff_command); the drill then restores the snapshot
 # just written. 27: every fourth Saturday, as a run starts a little later or
 # earlier each week. A failed drill is not a pass: it runs again next week.
+# The drill's own timer (restore_drill_timer_enabled) uses the same rule.
 restore_drill_interval_days: 27
+# A timer of the drill's own, for a disk layout without a cold disk, where
+# no orchestrator run hands off (ADR 0001). It checks each week whether the
+# drill is due and starts it only then. The disk layout turns it on
+# (group_vars/all.yml next to the playbook).
+restore_drill_timer_enabled: false
+# OnCalendar syntax, checked with systemd-analyze: man systemd.time. A check
+# missed while the host was off runs after the next boot.
+restore_drill_on_calendar: "Sun *-*-* 05:00:00"
 # Holds the stamp of the last pass (last-pass).
 restore_drill_state_dir: /var/lib/restore-drill
 

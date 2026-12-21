@@ -18,6 +18,11 @@ checks the newest snapshot.
 
 - **A monthly systemd timer for the drill.** Implemented first, then replaced, for the
   reasons above.
+- **A drill of its own for `remote-b`, on a timer, apart from the handoff.** Rejected for
+  the full disk layout (decided December 2026): one drill restores from every repository
+  after the handoff. A second drill would mean two monitored jobs and a pass per
+  repository, and it would help only while the weekly-c backup fails for weeks in a row,
+  which raises its own alert.
 - **systemd mount units for the cold disk**, which the backup and the drill both require.
   Rejected after a test in the lab: a busy disk stayed mounted with no alert, and a disk
   mounted by hand was unmounted again at once. The test used a mount unit with
@@ -33,4 +38,12 @@ checks the newest snapshot.
   that week. The drill waits for the next successful run, and its monitored job in
   Healthchecks goes down by that job's own period and grace, not by the drill interval,
   with no fail report of its own; the alert for the failed orchestrator run comes first and
-  says why.
+  says why. In the full disk layout this also skips the drill of `remote-b`, although the
+  remote backup disk is fine; we accept that (see Considered Options).
+- In the remote only disk layout there is no cold disk and no orchestrator run, so
+  nothing hands off. There the drill has a timer of its own: it checks every week whether
+  the drill is due, with the same last-pass stamp and the same drill interval, and starts
+  it only then. The reason against a timer above, a cold disk that may be missing, does
+  not apply where there is no cold disk.
+  The timer is installed only in that layout; with a cold disk the handoff stays the
+  only automatic start.

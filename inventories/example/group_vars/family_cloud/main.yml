@@ -77,12 +77,10 @@ backrest_plans:
     excludes: "{{ backup_excludes }}"
     backup_flags:
       - "--one-file-system"
-backrest_orchestrator_enabled: true
 backrest_orchestrator_plan: weekly-c
 backrest_orchestrator_api_password: "{{ vault_backrest_api_password }}"
-backrest_orchestrator_timer_enabled: true
 backrest_orchestrator_on_calendar: "Sat *-*-* 04:30:00"
-backrest_orchestrator_handoff_command: ["{{ restore_drill_script }}", --after-backup]
+backrest_orchestrator_handoff_command: ["{{ restore_drill_script }}", --if-due]
 backrest_notify_command: /usr/local/bin/notify-job
 
 beszel_hub_bind: "{{ netbird_ip }}"

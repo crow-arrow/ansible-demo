@@ -9,17 +9,27 @@ failure.
 The RTO and RPO formulas, the reasons for the steps and the lab log are in
 [docs/restore-notes.md](docs/restore-notes.md).
 
+The steps are written for the `full` disk layout. In a smaller disk layout
+([README](README.md#disk-layouts)), the Layouts column below says which scenarios apply,
+and:
+
+- `remote_only` has no cold disk: skip the steps for `cold-c` and the cold disk. Where a
+  step stops or starts `backrest-orchestrator.timer`, use `restore-drill-due.timer`.
+- `cold_only` has no backup server: skip the steps for `remote-b` and the backup server.
+  Where a step restores from `remote-b`, restore from `cold-c`; its newest snapshot can be
+  a week old.
+
 ## Scenarios
 
-| Scenario | How you notice | Steps |
-|---|---|---|
-| Some photos are deleted | A family member tells you. | [1](#1-some-photos-are-deleted) |
-| The data disk fails | A disk or SMART alert from the hub. Alerts for `immich` and `nightly-b`. | [2](#2-the-data-disk-fails) |
-| The family cloud host is lost | Alerts for `heartbeat-<family cloud host>`, `immich` and `beszel`. | [3](#3-the-family-cloud-host-is-lost) |
-| The family cloud host is compromised | Unknown logins, processes or files. There is no alert. | [4](#4-the-family-cloud-host-is-compromised) |
-| The backup server is lost | An alert for `heartbeat-<backup server>`, then for `nightly-b`. | [5](#5-the-backup-server-is-lost) |
-| The cold disk fails | Alerts for `weekly-c` or `restore-drill`. A SMART alert from the hub. | [6](#6-the-cold-disk-fails) |
-| Once a year | A `full-restore` alert from Healthchecks. | [Full restore](#full-restore) |
+| Scenario | How you notice | Steps | Layouts |
+|---|---|---|---|
+| Some photos are deleted | A family member tells you. | [1](#1-some-photos-are-deleted) | all |
+| The data disk fails | A disk or SMART alert from the hub. Alerts for `immich` and `nightly-b` (`weekly-c` in `cold_only`). | [2](#2-the-data-disk-fails) | all |
+| The family cloud host is lost | Alerts for `heartbeat-<family cloud host>`, `immich` and `beszel`. | [3](#3-the-family-cloud-host-is-lost) | all |
+| The family cloud host is compromised | Unknown logins, processes or files. There is no alert. | [4](#4-the-family-cloud-host-is-compromised) | all; `cold_only` has no copy the host could not change |
+| The backup server is lost | An alert for `heartbeat-<backup server>`, then for `nightly-b`. | [5](#5-the-backup-server-is-lost) | `full`, `remote_only` |
+| The cold disk fails | Alerts for `weekly-c` or `restore-drill`. A SMART alert from the hub. | [6](#6-the-cold-disk-fails) | `full`, `cold_only`; in `cold_only` no copy is left until it is done |
+| Once a year | A `full-restore` alert from Healthchecks. | [Full restore](#full-restore) | all |
 
 Placeholders in the steps:
 
@@ -53,14 +63,14 @@ Do these steps on the family cloud host.
 
 3. Verify: the version is 0.17.0 or later. Do not use the `restic` of apt (0.16 on Ubuntu
    24.04). It does not have `--overwrite` and `--delete`.
-4. For `remote-b`, load the credentials and set the address:
+4. For `remote-b` (disk layouts `full` and `remote_only`), load the credentials and set the address:
 
    ```bash
    while IFS= read -r line; do [[ $line == *=* ]] && export "$line"; done < /etc/restore-drill/remote-b.env
    export RESTIC_REPOSITORY='rest:http://<backup-server-address>:8000/family-cloud/'
    ```
 
-5. For `cold-c`, attach the cold disk, then mount it and load the credentials:
+5. For `cold-c` (disk layouts `full` and `cold_only`), attach the cold disk, then mount it and load the credentials:
 
    ```bash
    mount /mnt/backup-c
@@ -97,15 +107,18 @@ Do these steps on the family cloud host.
    ```
 
 4. If the cold disk works, has a snapshot of `cold-c` and is not suspect, open `cold-c` with
-   [P1](#p1-open-a-repository). If not, go to step 8.
+   [P1](#p1-open-a-repository). If not, go to step 8. In the `cold_only` disk layout,
+   open `cold-c` in any case: it is the only copy.
 5. Restore the latest snapshot of `cold-c`:
 
    ```bash
    time "$RESTIC" restore latest:/mnt/data --path /mnt/data --target /mnt/data
    ```
 
+   To restore an older snapshot, use its ID in place of `latest`.
 6. Verify: restic shows no error. Write down the time.
-7. Unmount the cold disk:
+7. In the `cold_only` disk layout there is no `remote-b`: keep the cold disk mounted and go
+   to step 11. Otherwise unmount the cold disk:
 
    ```bash
    umount /mnt/backup-c
@@ -131,6 +144,11 @@ Do these steps on the family cloud host.
     ```
 
 12. Verify: the two sizes are almost the same.
+13. If the cold disk is still mounted, unmount it:
+
+    ```bash
+    umount /mnt/backup-c
+    ```
 
 ### P3. Load the Immich database dump
 
@@ -250,14 +268,15 @@ not change `immich_version` before the end of the restore.
 
 ### P6. Back to normal
 
-1. Attach the cold disk.
+1. Attach the cold disk, if your disk layout has one.
 2. Run a restore drill:
 
    ```bash
    ansible-playbook restore-drill.yml --ask-vault-pass
    ```
 
-3. Verify: the restore drill passes for `remote-b` and `cold-c`.
+3. Verify: the restore drill passes for each repository of your disk layout: `remote-b`
+   and `cold-c` in `full`.
 4. Detach the cold disk.
 5. Verify: in Healthchecks, all monitored jobs are up.
 6. Verify: the next `nightly-b` sends a success.
@@ -555,8 +574,8 @@ Lab run: 2026-12-21, see the [lab log](docs/restore-notes.md#lab-log).
 
 ## 4. The family cloud host is compromised
 
-Lab run: 2026-12-19, the data disk change of step 12 on 2026-12-20, see the
-[lab log](docs/restore-notes.md#lab-log).
+Lab run: 2026-12-19, the data disk change of step 12 on 2026-12-20, the `cold_only`
+branch of steps 11 and 12 on 2026-12-21, see the [lab log](docs/restore-notes.md#lab-log).
 
 1. Disconnect the host from the network. Do not log in to it.
 2. In the Netbird dashboard, delete the peer of the host.
@@ -606,9 +625,14 @@ Lab run: 2026-12-19, the data disk change of step 12 on 2026-12-20, see the
    ```
 
 10. Write down the snapshot ID. Leave the shell.
-11. Treat the cold disk as suspect. Do not attach it to any host.
+11. Treat the cold disk as suspect. Do not attach it to any host. In the `cold_only` disk
+    layout steps 5 to 10 do not apply, and the cold disk is the only copy: the host had
+    its password and mounted it every week, so an attacker could change or forget its
+    snapshots. Do not attach it to the compromised host; attach it to the rebuilt host in
+    step 12.
 12. Do [scenario 3](#3-the-family-cloud-host-is-lost), with these changes:
-    - Install a new system disk.
+    - Install a new system disk. Do not keep the old one: with its old Immich database
+      on the new data disk, Immich does not start.
     - Remove the file system from the data disk, also if it works, before
       [P5](#p5-run-the-playbook-on-both-hosts):
       `sudo wipefs -a /dev/disk/by-id/<disk-id>-part1 /dev/disk/by-id/<disk-id>`.
@@ -618,6 +642,12 @@ Lab run: 2026-12-19, the data disk change of step 12 on 2026-12-20, see the
     - Do [scenario 6](#6-the-cold-disk-fails) for the cold disk.
     - In [P2](#p2-restore-the-data-disk), restore only from `remote-b`. Use the snapshot
       ID from step 10 in place of `latest`.
+    - In the `cold_only` disk layout, in place of the two items above: in
+      [P2](#p2-restore-the-data-disk), restore from `cold-c`. In step 5 of P2, use the
+      ID of the last snapshot before the compromise in place of `latest`: find it with
+      `"$RESTIC" snapshots` and `"$RESTIC" diff <older ID> <newer ID>`. Check the restored
+      photos with the family. After the restore, do [scenario 6](#6-the-cold-disk-fails)
+      with a new cold disk.
 13. In the Immich admin UI, reset the password of each user. Give each user the new
     password. The restored database has the old password hashes.
 

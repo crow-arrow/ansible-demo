@@ -1,0 +1,9 @@
+---
+- name: Check the inventory against the disk layout
+  hosts: family_cloud
+  gather_facts: false
+  connection: local
+  become: false
+  tasks:
+    - name: Compare the inventory with the disk layout
+      ansible.builtin.import_tasks: ../tasks/check-disk-layout.yml

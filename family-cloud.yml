@@ -6,6 +6,11 @@
   any_errors_fatal: true
 
   tasks:
+    - name: Check the inventory against the disk layout
+      ansible.builtin.import_tasks: tasks/check-disk-layout.yml
+      when: inventory_hostname in groups['family_cloud']
+      tags: [always]
+
     - name: Check the disk of each host
       ansible.builtin.import_role:
         name: disk_preparation

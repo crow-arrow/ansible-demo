@@ -1,0 +1,11 @@
+---
+- name: Read the restore drill log since the second start
+  ansible.builtin.command:
+    argv:
+      - journalctl
+      - --no-pager
+      - --output=cat
+      - --unit=restore-drill.service
+      - --since=@{{ lab_second_since.stdout }}
+  register: lab_drill_second
+  changed_when: false

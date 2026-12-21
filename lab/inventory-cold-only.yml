@@ -1,0 +1,11 @@
+---
+lab:
+  vars:
+    ansible_user: ubuntu
+  children:
+    family_cloud:
+      hosts:
+        family-cloud:
+          ansible_host: "{{ lookup('ansible.builtin.env', 'LAB_IP') }}"
+    backup_server:
+      hosts: {}
