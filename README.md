@@ -360,6 +360,10 @@ What to expect:
   with `make lab-test`. The scripts are in `lab/scenarios/`, the logs in
   `lab/.state/scenarios/`. Each takes 5 to 15 minutes. When a step in RESTORE.md
   changes, change its script in the same commit.
+- `make lab-boot-without-data-disk` starts the family cloud host without disk A and
+  checks that it comes up, Immich does not run, nothing lands in the empty mountpoint on
+  the system disk and the `immich` check alerts. Then it puts the disk back, reboots,
+  checks that Immich answers again and ends with `make lab-test`. About 10 minutes.
 
 ### 3. Clean up
 

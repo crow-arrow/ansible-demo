@@ -65,9 +65,13 @@ result_of() {
   sed -n 's/^RESULT //p' | tail -n 1
 }
 
+with_own_fds() {
+  "$@" </dev/null 2>&1 | cat
+}
+
 playbook() {
   refresh_ips
-  ansible-playbook -i lab/inventory.yml "$@"
+  with_own_fds ansible-playbook -i lab/inventory.yml "$@"
 }
 
 expect_failure() {
@@ -94,7 +98,7 @@ rebuild_lab_vms() {
 finish() {
   log "back to the lab baseline: deploy without overrides, then make lab-test"
   playbook family-cloud.yml
-  make --no-print-directory lab-test
+  with_own_fds make --no-print-directory lab-test
   log "DONE: $(basename "$0" .sh) passed in $(( $(date +%s) - scenario_start ))s, log in $run_dir"
 }
 

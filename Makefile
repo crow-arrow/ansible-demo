@@ -12,7 +12,7 @@ LAB_IP := $(or $(call vm_ip,family-cloud),$(LAB_IP))
 LAB_BACKUP_IP := $(or $(call vm_ip,backup),$(LAB_BACKUP_IP))
 export LAB_IP LAB_BACKUP_IP
 
-.PHONY: tools check check-quick lint hooks deploy deploy-new-data-disk new-data-disk lab-up lab-prepare lab-run lab-new-data-disk lab-test lab-verify lab-scenario-2 lab-scenario-3 lab-scenario-5 lab-scenario-6 lab-rebuild lab-destroy
+.PHONY: tools check check-quick lint hooks deploy deploy-new-data-disk new-data-disk lab-up lab-prepare lab-run lab-new-data-disk lab-test lab-verify lab-scenario-2 lab-scenario-3 lab-scenario-5 lab-scenario-6 lab-boot-without-data-disk lab-rebuild lab-destroy
 
 tools: $(VENV)/.installed
 
@@ -108,6 +108,9 @@ lab-verify:
 
 lab-scenario-2 lab-scenario-3 lab-scenario-5 lab-scenario-6:
 	lab/scenarios/scenario-$(@:lab-scenario-%=%).sh
+
+lab-boot-without-data-disk:
+	lab/scenarios/boot-without-data-disk.sh
 
 lab-rebuild:
 	-@for ip in $(LAB_IP) $(LAB_BACKUP_IP); do ssh-keygen -R "$$ip" >/dev/null 2>&1; done
