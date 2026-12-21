@@ -1,0 +1,129 @@
+---
+- name: Check the disk before any change
+  ansible.builtin.import_tasks: preflight.yml
+
+- name: Install parted to partition the new disk
+  ansible.builtin.apt:
+    name: parted
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: disk_preparation_new_disk | bool
+  tags: [disk_preparation]
+
+- name: Make one partition over the whole new disk
+  community.general.parted:
+    device: "{{ disk_preparation_device }}"
+    label: gpt
+    number: 1
+    name: "{{ disk_preparation_path | basename }}"
+    part_start: "0%"
+    part_end: "100%"
+    align: optimal
+    state: present
+  when: disk_preparation_new_disk | bool
+  tags: [disk_preparation]
+
+- name: Wait for partition 1 of the new disk
+  ansible.builtin.wait_for:
+    path: "{{ disk_preparation_partition }}"
+    timeout: 30
+  when:
+    - disk_preparation_new_disk | bool
+    - not ansible_check_mode
+  tags: [disk_preparation]
+
+- name: Make a file system on partition 1 of the new disk
+  community.general.filesystem:
+    dev: "{{ disk_preparation_partition }}"
+    fstype: "{{ disk_preparation_fstype }}"
+  when:
+    - disk_preparation_new_disk | bool
+    - not ansible_check_mode
+  tags: [disk_preparation]
+
+- name: Read the file system UUID of the disk
+  ansible.builtin.command: blkid -p -s UUID -o value {{ disk_preparation_partition | quote }}
+  register: disk_preparation_uuid
+  changed_when: false
+  failed_when: disk_preparation_uuid.rc not in [0, 2]
+  check_mode: false
+  tags: [disk_preparation]
+
+- name: Require the UUID of the disk
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - disk_preparation_uuid.stdout | trim | length > 0
+    fail_msg: "{{ disk_preparation_partition }} has no file system UUID."
+  when: not ansible_check_mode
+  tags: [disk_preparation]
+
+- name: Check whether the disk is mounted
+  ansible.builtin.command: mountpoint -q {{ disk_preparation_path | quote }}
+  register: disk_preparation_mount_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  tags: [disk_preparation]
+
+- name: Create the empty disk mountpoint
+  ansible.builtin.file:
+    path: "{{ disk_preparation_path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: disk_preparation_mount_check.rc != 0
+  tags: [disk_preparation]
+
+- name: Make the empty disk mountpoint immutable, also under a mounted disk
+  ansible.builtin.shell: |
+    set -euo pipefail
+    target={{ disk_preparation_path | quote }}
+    if mountpoint -q "$target"; then
+      view=$(mktemp -d /run/disk-preparation-rootfs.XXXXXX)
+      trap 'umount "$view" 2>/dev/null || true; rmdir "$view" 2>/dev/null || true' EXIT
+      mount --bind / "$view"
+      target=$view$target
+    fi
+    if lsattr -d "$target" | awk '{print $1}' | grep -q i; then
+      echo UNCHANGED
+    else
+      chattr +i "$target"
+      echo CHANGED
+    fi
+  args:
+    executable: /bin/bash
+  register: disk_preparation_immutable
+  changed_when: disk_preparation_immutable.stdout == 'CHANGED'
+  tags: [disk_preparation]
+
+- name: Keep the disk in fstab by UUID
+  ansible.posix.mount:
+    src: "UUID={{ disk_preparation_uuid.stdout | trim }}"
+    path: "{{ disk_preparation_path }}"
+    fstype: "{{ disk_preparation_fstype }}"
+    opts: "{{ disk_preparation_opts }}"
+    dump: 0
+    passno: 2
+    state: present
+  when: disk_preparation_uuid.stdout | trim | length > 0
+  notify: Reload systemd for the disk mount
+  tags: [disk_preparation]
+
+- name: Reload systemd before the mount, so no stale mount unit takes the disk down
+  ansible.builtin.meta: flush_handlers
+  tags: [disk_preparation]
+
+- name: Mount the disk
+  ansible.posix.mount:
+    src: "UUID={{ disk_preparation_uuid.stdout | trim }}"
+    path: "{{ disk_preparation_path }}"
+    fstype: "{{ disk_preparation_fstype }}"
+    opts: "{{ disk_preparation_opts }}"
+    dump: 0
+    passno: 2
+    state: mounted
+  when: disk_preparation_uuid.stdout | trim | length > 0
+  tags: [disk_preparation]

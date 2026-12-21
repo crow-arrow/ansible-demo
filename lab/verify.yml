@@ -46,6 +46,70 @@
         fail_msg: "beszel-agent.service is not running. See 'journalctl -u beszel-agent'."
         success_msg: "OK: beszel-agent.service is running"
 
+    - name: Read the file system UUID of the disk
+      ansible.builtin.command: blkid -p -s UUID -o value {{ disk_preparation_device }}-part1
+      register: lab_disk_uuid
+      changed_when: false
+
+    - name: Read the UUID of the file system mounted at the disk path
+      ansible.builtin.command: findmnt -n -o UUID --mountpoint {{ disk_preparation_path }}
+      register: lab_disk_mounted_uuid
+      changed_when: false
+      failed_when: false
+
+    - name: Read the fstab line of the disk
+      ansible.builtin.command: findmnt --fstab -n -o SOURCE,OPTIONS --mountpoint {{ disk_preparation_path }}
+      register: lab_disk_fstab
+      changed_when: false
+      failed_when: false
+
+    - name: Read the attributes of the disk mountpoint under the disk
+      block:
+        - name: Create a directory for a view of the root filesystem
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: lab-rootfs.
+          register: lab_rootfs
+
+        - name: Bind the root filesystem without the disks mounted on it
+          ansible.posix.mount:
+            src: /
+            path: "{{ lab_rootfs.path }}"
+            fstype: none
+            opts: bind
+            state: ephemeral
+
+        - name: Read the attributes of the mountpoint on the root filesystem
+          ansible.builtin.command: lsattr -d {{ lab_rootfs.path }}{{ disk_preparation_path }}
+          register: lab_disk_attrs
+          changed_when: false
+      always:
+        - name: Unbind the root filesystem
+          ansible.posix.mount:
+            path: "{{ lab_rootfs.path }}"
+            state: unmounted
+          when: lab_rootfs.path is defined
+
+        - name: Remove the directory of the root filesystem view
+          ansible.builtin.file:
+            path: "{{ lab_rootfs.path }}"
+            state: absent
+          when: lab_rootfs.path is defined
+
+    - name: Check the disk is mounted by UUID from fstab over an immutable mountpoint
+      ansible.builtin.assert:
+        that:
+          - lab_disk_uuid.stdout | length > 0
+          - lab_disk_mounted_uuid.stdout == lab_disk_uuid.stdout
+          - (lab_disk_fstab.stdout.split() | first) == 'UUID=' ~ lab_disk_uuid.stdout
+          - "'nofail' in (lab_disk_fstab.stdout.split() | last).split(',')"
+          - "'i' in lab_disk_attrs.stdout.split() | first"
+        fail_msg: >-
+          {{ disk_preparation_device }}-part1 must be mounted at {{ disk_preparation_path }} from an fstab line with its
+          UUID and nofail, over an immutable empty mountpoint (chattr +i).
+          fstab: '{{ lab_disk_fstab.stdout }}', attributes: '{{ lab_disk_attrs.stdout }}'.
+        success_msg: "OK: {{ disk_preparation_device }} is mounted by UUID at {{ disk_preparation_path }}, the mountpoint under it is immutable"
+
 - name: Verify the family cloud and run the backup scenarios
   hosts: family_cloud
   become: true
@@ -95,70 +159,6 @@
       ansible.builtin.command: lsattr -d {{ lab_cold_mount }}
       register: lab_cold_attrs
       changed_when: false
-
-    - name: Read the file system UUID of the data disk
-      ansible.builtin.command: blkid -p -s UUID -o value {{ data_disk_device }}-part1
-      register: lab_data_uuid
-      changed_when: false
-
-    - name: Read the UUID of the file system mounted at the data path
-      ansible.builtin.command: findmnt -n -o UUID --mountpoint {{ lab_data_disk.path }}
-      register: lab_data_mounted_uuid
-      changed_when: false
-      failed_when: false
-
-    - name: Read the fstab line of the data disk
-      ansible.builtin.command: findmnt --fstab -n -o SOURCE,OPTIONS --mountpoint {{ lab_data_disk.path }}
-      register: lab_data_fstab
-      changed_when: false
-      failed_when: false
-
-    - name: Read the attributes of the data disk mountpoint under the disk
-      block:
-        - name: Create a directory for a view of the root filesystem
-          ansible.builtin.tempfile:
-            state: directory
-            prefix: lab-rootfs.
-          register: lab_rootfs
-
-        - name: Bind the root filesystem without the disks mounted on it
-          ansible.posix.mount:
-            src: /
-            path: "{{ lab_rootfs.path }}"
-            fstype: none
-            opts: bind
-            state: ephemeral
-
-        - name: Read the attributes of the mountpoint on the root filesystem
-          ansible.builtin.command: lsattr -d {{ lab_rootfs.path }}{{ lab_data_disk.path }}
-          register: lab_data_attrs
-          changed_when: false
-      always:
-        - name: Unbind the root filesystem
-          ansible.posix.mount:
-            path: "{{ lab_rootfs.path }}"
-            state: unmounted
-          when: lab_rootfs.path is defined
-
-        - name: Remove the directory of the root filesystem view
-          ansible.builtin.file:
-            path: "{{ lab_rootfs.path }}"
-            state: absent
-          when: lab_rootfs.path is defined
-
-    - name: Check the data disk is mounted by UUID from fstab over an immutable mountpoint
-      ansible.builtin.assert:
-        that:
-          - lab_data_uuid.stdout | length > 0
-          - lab_data_mounted_uuid.stdout == lab_data_uuid.stdout
-          - (lab_data_fstab.stdout.split() | first) == 'UUID=' ~ lab_data_uuid.stdout
-          - "'nofail' in (lab_data_fstab.stdout.split() | last).split(',')"
-          - "'i' in lab_data_attrs.stdout.split() | first"
-        fail_msg: >-
-          {{ data_disk_device }}-part1 must be mounted at {{ lab_data_disk.path }} from an fstab line with its
-          UUID and nofail, over an immutable empty mountpoint (chattr +i).
-          fstab: '{{ lab_data_fstab.stdout }}', attributes: '{{ lab_data_attrs.stdout }}'.
-        success_msg: "OK: the data disk is mounted by UUID at {{ lab_data_disk.path }}, the mountpoint under it is immutable"
 
     - name: Check the cold disk is unmounted and its mountpoint is immutable
       ansible.builtin.assert:

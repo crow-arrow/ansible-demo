@@ -12,7 +12,7 @@ LAB_IP := $(or $(call vm_ip,family-cloud),$(LAB_IP))
 LAB_BACKUP_IP := $(or $(call vm_ip,backup),$(LAB_BACKUP_IP))
 export LAB_IP LAB_BACKUP_IP
 
-.PHONY: tools check check-quick lint hooks deploy deploy-new-data-disk new-data-disk lab-up lab-prepare lab-run lab-new-data-disk lab-test lab-verify lab-scenario-2 lab-scenario-3 lab-scenario-5 lab-scenario-6 lab-boot-without-data-disk lab-rebuild lab-destroy
+.PHONY: tools check check-quick lint hooks deploy deploy-new-disk new-disk require-disk lab-up lab-prepare lab-run lab-new-disk lab-test lab-verify lab-scenario-2 lab-scenario-3 lab-scenario-5 lab-scenario-6 lab-boot-without-data-disk lab-rebuild lab-destroy
 
 tools: $(VENV)/.installed
 
@@ -57,11 +57,14 @@ hooks:
 deploy:
 	$(DEPLOY) family-cloud.yml --flush-cache
 
-deploy-new-data-disk:
-	$(DEPLOY) family-cloud.yml --flush-cache -e data_disk_format=true
+require-disk:
+	@case "$(DISK)" in /dev/disk/by-id/*) ;; *) echo "ERROR: give the new disk as the inventory names it: DISK=/dev/disk/by-id/<disk-id>"; exit 1 ;; esac
 
-new-data-disk:
-	$(DEPLOY) family-cloud.yml --tags data_disk -e data_disk_format=true
+deploy-new-disk: require-disk
+	$(DEPLOY) family-cloud.yml --flush-cache -e disk_preparation_format=$(DISK)
+
+new-disk: require-disk
+	$(DEPLOY) family-cloud.yml --tags disk_preparation -e disk_preparation_format=$(DISK)
 
 lab-up:
 	@test -f "$(SSH_PUBKEY)" || { echo "ERROR: $(SSH_PUBKEY) not found. Run: ssh-keygen -t ed25519"; exit 1; }
@@ -90,8 +93,8 @@ lab-prepare:
 lab-run:
 	$(PLAYBOOK) family-cloud.yml
 
-lab-new-data-disk:
-	$(PLAYBOOK) family-cloud.yml --tags data_disk -e data_disk_format=true
+lab-new-disk: require-disk
+	$(PLAYBOOK) family-cloud.yml --tags disk_preparation -e disk_preparation_format=$(DISK)
 
 lab-test:
 	@mkdir -p lab/.state

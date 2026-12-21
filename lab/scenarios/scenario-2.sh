@@ -7,15 +7,18 @@ on_vm family-cloud stop-family-cloud.sh
 on_vm family-cloud replace-disk.sh a /mnt/data
 
 log "without the format flag the role stops before any change"
-expect_failure playbook family-cloud.yml --tags data_disk
+expect_failure playbook family-cloud.yml --tags disk_preparation
 
-log "scenario 2 step 5: make new-data-disk"
+log "a format flag that names no disk of the inventory stops the run before any change"
+expect_failure playbook family-cloud.yml --tags disk_preparation -e disk_preparation_format=/dev/disk/by-id/lab-disk-x
+
+log "scenario 2 step 5: make new-disk"
 start=$(date +%s)
-playbook family-cloud.yml --tags data_disk -e data_disk_format=true
-echo "TIME new-data-disk: $(( $(date +%s) - start ))s"
+playbook family-cloud.yml --tags disk_preparation -e disk_preparation_format=/dev/disk/by-id/lab-disk-a
+echo "TIME new-disk: $(( $(date +%s) - start ))s"
 
 log "a second run with the format flag refuses the disk"
-expect_failure playbook family-cloud.yml --tags data_disk -e data_disk_format=true
+expect_failure playbook family-cloud.yml --tags disk_preparation -e disk_preparation_format=/dev/disk/by-id/lab-disk-a
 
 log "scenario 2 steps 6 to 9: P2 from cold-c and remote-b, P3"
 on_vm family-cloud restore-data.sh "$LAB_BACKUP_IP" both

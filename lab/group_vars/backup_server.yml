@@ -10,10 +10,8 @@ ufw_rules:
 
 disk_b_path: /mnt/backup-b
 disk_b_uuid: 00000000-0000-0000-0000-00000000000b
-backup_server_disk:
-  src: "UUID={{ disk_b_uuid }}"
-  fstype: ext4
-  opts: "defaults,nofail"
+disk_preparation_device: /dev/disk/by-id/lab-disk-b
+disk_preparation_path: "{{ disk_b_path }}"
 backup_server_mount: "{{ disk_b_path }}"
 backup_server_listen: "{{ ansible_host }}:8000"
 backup_server_users:

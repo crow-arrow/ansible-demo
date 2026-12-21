@@ -1,0 +1,21 @@
+---
+# The whole disk, by its name in /dev/disk/by-id/ without -partN. Not a UUID.
+# Required. The file system is on its partition 1; the role mounts it by its UUID.
+disk_preparation_device: ""
+
+# Mountpoint of the disk. Required. Immutable (chattr +i) while the disk is not mounted.
+disk_preparation_path: ""
+
+# File system the role expects on the disk, and makes on a new disk.
+disk_preparation_fstype: ext4
+
+# Mount options in /etc/fstab. Keep nofail: the host must start without the disk,
+# so the services on the system disk and the alerts keep running when the disk fails.
+disk_preparation_opts: "defaults,nofail"
+
+# A new, empty disk to prepare: its disk_preparation_device, given once on the
+# command line (-e disk_preparation_format=/dev/disk/by-id/<disk>), never in the
+# inventory. Only the host whose disk_preparation_device is this path makes a GPT
+# with one partition and a file system on it; the run stops when no host has it.
+# The role refuses a disk that has any signature: erasing stays a manual step.
+disk_preparation_format: ""

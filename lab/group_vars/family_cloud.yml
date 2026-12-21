@@ -33,7 +33,8 @@ lab_data_disk:
   path: "{{ disk_a_path }}"
   fstype: ext4
 
-data_disk_device: /dev/disk/by-id/lab-disk-a
+disk_preparation_device: /dev/disk/by-id/lab-disk-a
+disk_preparation_path: "{{ disk_a_path }}"
 
 immich_db_password: "labtestdbpassword"
 immich_upload_location: "{{ disk_a_path }}/immich"

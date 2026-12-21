@@ -264,11 +264,11 @@ not change `immich_version` before the end of the restore.
 7. Write the result in `inventories/prod/restore-log.md`: the date, the scenario, the
    data volume and the time of each step.
 
-### P7. Prepare a new backup disk
+### P7. Prepare a new cold disk
 
-The playbook prepares a new data disk. Prepare the remote backup disk and the cold disk by
+The playbook prepares a new data disk and a new remote backup disk. Prepare the cold disk by
 hand, with the same layout: a GPT with one partition over the whole disk, and an ext4 file
-system on the partition.
+system on the partition. Steps 1 and 2 also find a new data disk or remote backup disk.
 
 1. Find the new disk:
 
@@ -284,7 +284,7 @@ system on the partition.
 3. Make a GPT with one partition over the whole disk:
 
    ```bash
-   sudo parted --script /dev/disk/by-id/<disk-id> mklabel gpt mkpart backup-disk ext4 0% 100%
+   sudo parted --script /dev/disk/by-id/<disk-id> mklabel gpt mkpart backup-c ext4 0% 100%
    sudo udevadm settle
    ```
 
@@ -449,7 +449,7 @@ Lab run: 2026-12-19, see the [lab log](docs/restore-notes.md#lab-log).
 
 ## 2. The data disk fails
 
-Lab run: 2026-12-20, see the [lab log](docs/restore-notes.md#lab-log).
+Lab run: 2026-12-21, see the [lab log](docs/restore-notes.md#lab-log).
 
 1. Stop Backrest, the orchestrator timer and Immich:
 
@@ -459,30 +459,33 @@ Lab run: 2026-12-20, see the [lab log](docs/restore-notes.md#lab-log).
    ```
 
 2. Shut down the host. Replace the data disk. Start the host.
-3. Find the new disk: do steps 1 and 2 of [P7](#p7-prepare-a-new-backup-disk).
+3. Find the new disk: do steps 1 and 2 of [P7](#p7-prepare-a-new-cold-disk).
    Do not do the other steps of P7: the playbook does them.
-4. In the inventory, set `data_disk_device` to `/dev/disk/by-id/<disk-id>`.
+4. In the inventory, set `disk_preparation_device` of the family cloud host to
+   `/dev/disk/by-id/<disk-id>`.
 5. Make a partition and a file system on the new disk, and mount it:
 
    ```bash
-   make new-data-disk
+   make new-disk DISK=/dev/disk/by-id/<disk-id>
    ```
 
-   It runs `ansible-playbook family-cloud.yml --ask-vault-pass --tags data_disk
-   -e data_disk_format=true` and changes nothing else on the host.
+   It runs `ansible-playbook family-cloud.yml --ask-vault-pass --tags disk_preparation
+   -e disk_preparation_format=/dev/disk/by-id/<disk-id>` and changes nothing else on the
+   hosts. Only the disk with this ID is formatted. If no host in the inventory has this
+   `disk_preparation_device`, the run stops before any change.
 
    The playbook refuses a disk that has a file system or a partition table. It makes a GPT
    with one partition over the whole disk and an ext4 file system on it, writes its UUID to
    `/etc/fstab` and mounts it.
 
-   CAUTION: Use `make new-data-disk` only for a new disk. Do not put `data_disk_format`
+   CAUTION: Use `make new-disk` only for a new disk. Do not put `disk_preparation_format`
    into the inventory.
 
    If the run fails after it made the file system, run it again without the flag, so that
    Backrest and Immich stay stopped:
 
    ```bash
-   ansible-playbook family-cloud.yml --ask-vault-pass --tags data_disk
+   ansible-playbook family-cloud.yml --ask-vault-pass --tags disk_preparation
    ```
  If it stopped between the partition and the file system,
    make the disk empty first: `sudo wipefs -a /dev/disk/by-id/<disk-id>`.
@@ -515,19 +518,19 @@ Lab run: 2026-12-20, see the [lab log](docs/restore-notes.md#lab-log).
 
 ## 3. The family cloud host is lost
 
-Lab run: 2026-12-20, see the [lab log](docs/restore-notes.md#lab-log).
+Lab run: 2026-12-21, see the [lab log](docs/restore-notes.md#lab-log).
 
 1. If the host is compromised, do [scenario 4](#4-the-family-cloud-host-is-compromised).
 2. Do [P4](#p4-connect-to-a-rebuilt-host) for the family cloud host.
 3. Install the data disk: the old one if it works, or a new one. Find it: do steps 1 and 2
-   of [P7](#p7-prepare-a-new-backup-disk).
-4. If the disk is not the one in the inventory, set `data_disk_device` to
-   `/dev/disk/by-id/<disk-id>`.
+   of [P7](#p7-prepare-a-new-cold-disk).
+4. If the disk is not the one in the inventory, set `disk_preparation_device` of the family
+   cloud host to `/dev/disk/by-id/<disk-id>`.
 5. If the old cold disk works, attach it. If not, do steps 1 to 6 of
    [scenario 6](#6-the-cold-disk-fails) with a new cold disk.
 6. Do [P5](#p5-run-the-playbook-on-both-hosts). For a new data disk, run
-   `make deploy-new-data-disk` in place of `make deploy`: it partitions and formats the disk
-   first. The playbook makes the empty mountpoint immutable, writes the data disk to
+   `make deploy-new-disk DISK=/dev/disk/by-id/<disk-id>` in place of `make deploy`: it
+   partitions and formats the disk first. The playbook makes the empty mountpoint immutable, writes the data disk to
    `/etc/fstab` and mounts it. If the run fails after it made the file system, run
    `make deploy`.
 7. Verify: `findmnt /mnt/data` shows the data disk.
@@ -609,7 +612,8 @@ Lab run: 2026-12-19, the data disk change of step 12 on 2026-12-20, see the
     - Remove the file system from the data disk, also if it works, before
       [P5](#p5-run-the-playbook-on-both-hosts):
       `sudo wipefs -a /dev/disk/by-id/<disk-id>-part1 /dev/disk/by-id/<disk-id>`.
-      Then it is a new data disk: in step 6 of scenario 3, run `make deploy-new-data-disk`.
+      Then it is a new data disk: in step 6 of scenario 3, run
+      `make deploy-new-disk DISK=/dev/disk/by-id/<disk-id>`.
       As with `mkfs`, the old data blocks stay on the disk until they are overwritten.
     - Do [scenario 6](#6-the-cold-disk-fails) for the cold disk.
     - In [P2](#p2-restore-the-data-disk), restore only from `remote-b`. Use the snapshot
@@ -619,7 +623,7 @@ Lab run: 2026-12-19, the data disk change of step 12 on 2026-12-20, see the
 
 ## 5. The backup server is lost
 
-Lab run: 2026-12-20, see the [lab log](docs/restore-notes.md#lab-log).
+Lab run: 2026-12-21, see the [lab log](docs/restore-notes.md#lab-log).
 
 1. Attach the cold disk to the family cloud host.
 2. Start an orchestrator run:
@@ -630,9 +634,11 @@ Lab run: 2026-12-20, see the [lab log](docs/restore-notes.md#lab-log).
 
 3. Verify: `weekly-c` sends a success.
 4. Do [P4](#p4-connect-to-a-rebuilt-host) for the backup server.
-5. Find the new remote backup disk, make a partition and a file system on it: do
-   [P7](#p7-prepare-a-new-backup-disk) on the backup server.
-6. Set the new UUID in `disk_b_uuid` in the inventory.
+5. Find the new remote backup disk: do steps 1 and 2 of
+   [P7](#p7-prepare-a-new-cold-disk) on the backup server. Do not do the other steps of
+   P7: the playbook does them.
+6. In the inventory, set `disk_preparation_device` of the backup server to
+   `/dev/disk/by-id/<disk-id>`.
 7. On the family cloud host, stop Backrest:
 
    ```bash
@@ -655,7 +661,11 @@ Lab run: 2026-12-20, see the [lab log](docs/restore-notes.md#lab-log).
    EOF
    ```
 
-9. Do [P5](#p5-run-the-playbook-on-both-hosts).
+9. Do [P5](#p5-run-the-playbook-on-both-hosts). Run
+   `make deploy-new-disk DISK=/dev/disk/by-id/<disk-id>` in place of `make deploy`: it
+   partitions and formats the new remote backup disk first, writes it to `/etc/fstab` and
+   mounts it. If the run fails after it made the file system, run `make deploy`. Verify:
+   `findmnt /mnt/backup-b` on the backup server shows the new disk.
 10. Verify: in the Backrest admin UI, the repository `remote-b` has no error.
 11. In the Backrest admin UI, start the plan `nightly-b` now.
 12. Verify: `nightly-b` sends a success. Write down the time.
@@ -693,11 +703,11 @@ Lab run: 2026-12-20, see the [lab log](docs/restore-notes.md#lab-log).
 
 ## 6. The cold disk fails
 
-Lab run: 2026-12-20, see the [lab log](docs/restore-notes.md#lab-log).
+Lab run: 2026-12-21, see the [lab log](docs/restore-notes.md#lab-log).
 
 1. Attach the new cold disk to the family cloud host.
 2. Find the new disk, make a partition and a file system on it: do
-   [P7](#p7-prepare-a-new-backup-disk).
+   [P7](#p7-prepare-a-new-cold-disk).
 3. Set the new UUID in `disk_c_uuid` in the inventory.
 4. Make the repository `cold-c` on the new disk:
 
@@ -822,7 +832,7 @@ Use these steps when Ansible or the family cloud host does not work. You need re
    Restore into `"$work/restore"`. Copy the files out before you leave the shell.
 
 3. For `cold-c`, attach the cold disk to a Linux computer and mount it. A cold disk
-   prepared before [P7](#p7-prepare-a-new-backup-disk) had a partition has its file
+   prepared before [P7](#p7-prepare-a-new-cold-disk) had a partition has its file
    system on the whole disk: mount `/dev/disk/by-id/<disk-id>` without `-part1`.
 
    ```bash
