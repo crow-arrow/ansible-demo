@@ -160,9 +160,6 @@ playbook. These items are lost:
   the Immich user passwords.
 - Real disks. The lab uses loop files. A udev rule of the lab gives them a name in
   `/dev/disk/by-id/`, as real disks have.
-- A start of the family cloud host without the data disk: Immich must not serve and must
-  write nothing to the system disk, the hub keeps running, the `immich` monitored job
-  alerts.
 
 ## Lab log
 
@@ -183,3 +180,4 @@ Preliminary values: the time of the commands, without the time to read and type 
 | 2026-12-20 | 3. The family cloud host is lost, with the `data_disk` role | 318 MiB | about 6 min, of it 2.5 min deploy | `remote-b` 2 s, database 18 s | Pass. New VM, disk A made empty with the `wipefs` line of scenario 4, then the full deploy with `-e data_disk_format=true` (`make deploy-new-data-disk`): partition, file system, mount. New cold disk without snapshots: P2 from `remote-b` only; orchestrator run 21 s, restore drill passes. |
 | 2026-12-20 | 6. The cold disk fails, with P7 | 318 MiB | about 1.5 min | P7 1 s, `restic init` 4 s, P5 50 s, orchestrator run 15 s | Pass. P7 with `parted` on the new disk C, `cold-c` on partition 1, new UUID and GUID in the inventory; `weekly-c` success, restore drill passes. |
 | 2026-12-20 | 5. The backup server is lost, with P7 | 318 MiB | about 3 min plus the new VM | P7 1 s, P5 62 s, first `nightly-b` 7 s | Pass. P7 with `parted` on the new disk B; `forget` from the family cloud host gets HTTP 403, the server deletes the test snapshot; restore drill passes. |
+| 2026-12-21 | A start of the family cloud host without the data disk | - | - | - | Pass. Disk A image taken away, then a reboot: the host comes up (`degraded`), `/mnt/data` is not mounted and stays empty and immutable, `immich_server` does not start (`mkdir /mnt/data/immich: operation not permitted`), Backrest runs, the `immich` check sends a fail ping and `beszel` a success ping. Disk A back, then a reboot: the disk is mounted and Immich answers without a deploy. Script `make lab-boot-without-data-disk`. |
