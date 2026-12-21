@@ -1,0 +1,71 @@
+---
+- name: Compare the inventory with the disk layout
+  ansible.builtin.set_fact:
+    family_cloud_disk_layout_problems: >-
+      {%- set layout = family_cloud_disk_layout | default('') | string -%}
+      {%- set layouts = family_cloud_disk_layouts.keys() | list -%}
+      {%- set repos = backrest_repos | default([]) -%}
+      {%- set problems = [] -%}
+      {%- if layout not in layouts -%}
+      {%-   set _ = problems.append('family_cloud_disk_layout is "' ~ layout ~ '". Set it to one of: '
+              ~ layouts | join(', ') ~ '. See "Disk layouts" in README.md.') -%}
+      {%- elif repos | length == 0 -%}
+      {%-   set _ = problems.append('backrest_repos is empty. A data disk alone is not a supported disk layout:'
+              ~ ' the project needs at least one backup disk, the remote backup disk on the backup server,'
+              ~ ' a cold disk, or both. See "Disk layouts" in README.md.') -%}
+      {%- else -%}
+      {%-   set remote = [] -%}
+      {%-   set cold = [] -%}
+      {%-   for repo in repos -%}
+      {%-     set _ = (cold if (repo.uri | default('', true)) is match('^/') else remote).append(repo.id) -%}
+      {%-   endfor -%}
+      {%-   set backup_hosts = groups['backup_server'] | default([]) -%}
+      {%-   set cold_mounts = backrest_fstab_mounts | default([]) | map(attribute='path') | list -%}
+      {%-   set with_remote = family_cloud_has_backup_server | bool -%}
+      {%-   set with_cold = family_cloud_has_cold_disk | bool -%}
+      {%-   if with_remote and remote | length == 0 -%}
+      {%-     set _ = problems.append('disk layout ' ~ layout ~ ' needs a repository on the backup server'
+                ~ ' (a URI that is not a local path, such as rest:) in backrest_repos, but there is none.') -%}
+      {%-   elif not with_remote and remote | length > 0 -%}
+      {%-     set _ = problems.append('disk layout ' ~ layout ~ ' has no backup server, but backrest_repos has '
+                ~ remote | join(', ') ~ '.') -%}
+      {%-   endif -%}
+      {%-   if with_remote and backup_hosts | length == 0 -%}
+      {%-     set _ = problems.append('disk layout ' ~ layout ~ ' needs a host in the backup_server group,'
+                ~ ' but the group is empty.') -%}
+      {%-   elif not with_remote and backup_hosts | length > 0 -%}
+      {%-     set _ = problems.append('disk layout ' ~ layout ~ ' has no backup server, but the backup_server group has '
+                ~ backup_hosts | join(', ') ~ '.') -%}
+      {%-   endif -%}
+      {%-   if with_cold and cold | length == 0 -%}
+      {%-     set _ = problems.append('disk layout ' ~ layout ~ ' needs a repository on the cold disk'
+                ~ ' (a local path) in backrest_repos, but there is none.') -%}
+      {%-   elif not with_cold and cold | length > 0 -%}
+      {%-     set _ = problems.append('disk layout ' ~ layout ~ ' has no cold disk, but backrest_repos has '
+                ~ cold | join(', ') ~ '.') -%}
+      {%-   endif -%}
+      {%-   if with_cold and cold_mounts | length == 0 -%}
+      {%-     set _ = problems.append('disk layout ' ~ layout ~ ' needs the cold disk in backrest_fstab_mounts,'
+                ~ ' but the list is empty.') -%}
+      {%-   elif not with_cold and cold_mounts | length > 0 -%}
+      {%-     set _ = problems.append('disk layout ' ~ layout ~ ' has no cold disk, but backrest_fstab_mounts has '
+                ~ cold_mounts | join(', ') ~ '.') -%}
+      {%-   endif -%}
+      {%-   for plan in backrest_plans | default([]) if plan.repo not in repos | map(attribute='id') -%}
+      {%-     set _ = problems.append('plan ' ~ plan.id ~ ' uses repository ' ~ plan.repo
+                ~ ', which is not in backrest_repos.') -%}
+      {%-   endfor -%}
+      {%-   for name, expected in family_cloud_disk_layout_switches.items()
+              if (lookup('ansible.builtin.vars', name) | bool) != (expected | bool) -%}
+      {%-     set _ = problems.append(name ~ ' is ' ~ (lookup('ansible.builtin.vars', name) | bool | string | lower)
+                ~ ', but disk layout ' ~ layout ~ ' sets it to ' ~ (expected | bool | string | lower)
+                ~ '. Remove ' ~ name ~ ' from the inventory:'
+                ~ ' the disk layout sets it.') -%}
+      {%-   endfor -%}
+      {%- endif -%}
+      {{ problems }}
+
+- name: Stop when the inventory does not match the disk layout
+  ansible.builtin.fail:
+    msg: "{{ ['The inventory does not match the disk layout:'] + family_cloud_disk_layout_problems }}"
+  when: family_cloud_disk_layout_problems | length > 0

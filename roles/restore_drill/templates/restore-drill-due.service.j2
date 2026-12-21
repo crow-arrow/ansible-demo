@@ -1,0 +1,7 @@
+[Unit]
+Description=Start the restore drill when it is due
+
+[Service]
+Type=oneshot
+ExecStart={{ restore_drill_script }} --if-due
+SuccessExitStatus=75

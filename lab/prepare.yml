@@ -10,7 +10,7 @@
     lab_disks: >-
       {{ [{'name': 'b', 'src': 'UUID=' ~ disk_b_uuid}] if 'backup_server' in group_names
          else [{'name': 'a', 'src': lab_data_disk.src},
-               {'name': 'c', 'src': (backrest_fstab_mounts | first).src}] }}
+               {'name': 'c', 'src': lab_cold_disk_mount.src}] }}
 
   tasks:
     - name: Require the VM addresses
@@ -187,10 +187,10 @@
   become: true
 
   vars:
-    lab_cold_disk: "{{ backrest_fstab_mounts | first }}"
+    lab_cold_disk: "{{ lab_cold_disk_mount }}"
     lab_cold_mount: "{{ lab_cold_disk.path }}"
     lab_data: "{{ lab_data_disk.path }}"
-    lab_cold_repo: "{{ backrest_repos | selectattr('id', 'equalto', 'cold-c') | map(attribute='uri') | first }}"
+    lab_cold_repo: "{{ lab_repo_cold_c.uri }}"
     lab_backrest_user: backup
     lab_photo_years: [2023, 2024, 2025]
     lab_photos_per_year: 10

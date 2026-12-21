@@ -1,0 +1,18 @@
+---
+family_cloud_disk_layouts:
+  full: { backup_server: true, cold_disk: true }
+  remote_only: { backup_server: true, cold_disk: false }
+  cold_only: { backup_server: false, cold_disk: true }
+
+family_cloud_disk_layout_disks: "{{ family_cloud_disk_layouts[family_cloud_disk_layout | default('')] | default({}) }}"
+family_cloud_has_backup_server: "{{ family_cloud_disk_layout_disks.backup_server | default(false) }}"
+family_cloud_has_cold_disk: "{{ family_cloud_disk_layout_disks.cold_disk | default(false) }}"
+
+family_cloud_disk_layout_switches:
+  backrest_orchestrator_enabled: "{{ family_cloud_has_cold_disk | bool }}"
+  backrest_orchestrator_timer_enabled: "{{ family_cloud_has_cold_disk | bool }}"
+  restore_drill_timer_enabled: "{{ not (family_cloud_has_cold_disk | bool) }}"
+
+backrest_orchestrator_enabled: "{{ family_cloud_disk_layout_switches.backrest_orchestrator_enabled }}"
+backrest_orchestrator_timer_enabled: "{{ family_cloud_disk_layout_switches.backrest_orchestrator_timer_enabled }}"
+restore_drill_timer_enabled: "{{ family_cloud_disk_layout_switches.restore_drill_timer_enabled }}"

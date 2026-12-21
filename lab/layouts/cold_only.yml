@@ -1,0 +1,7 @@
+---
+family_cloud_disk_layout: cold_only
+backrest_repos:
+  - "{{ lab_repo_cold_c }}"
+backrest_plans:
+  - "{{ lab_plan_weekly_c }}"
+ufw_rules: "{{ lab_hub_sink_rules }}"

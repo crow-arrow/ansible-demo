@@ -2,7 +2,10 @@ SHELL := /bin/bash
 
 MULTIPASS ?= multipass
 SSH_PUBKEY ?= $(HOME)/.ssh/id_ed25519.pub
-PLAYBOOK := ansible-playbook -i lab/inventory.yml
+LAYOUT ?= full
+LAB_INVENTORY := $(if $(filter cold_only,$(LAYOUT)),lab/inventory-cold-only.yml,lab/inventory.yml)
+LAB_LAYOUT_VARS := $(if $(filter full,$(LAYOUT)),,-e @lab/layouts/$(LAYOUT).yml)
+PLAYBOOK := ansible-playbook -i $(LAB_INVENTORY) $(LAB_LAYOUT_VARS)
 DEPLOY := ansible-playbook --ask-vault-pass
 VENV := .venv
 TOOLS := $(VENV)/bin
@@ -12,7 +15,7 @@ LAB_IP := $(or $(call vm_ip,family-cloud),$(LAB_IP))
 LAB_BACKUP_IP := $(or $(call vm_ip,backup),$(LAB_BACKUP_IP))
 export LAB_IP LAB_BACKUP_IP
 
-.PHONY: tools check check-quick lint hooks deploy deploy-new-disk new-disk require-disk lab-up lab-prepare lab-run lab-new-disk lab-test lab-verify lab-scenario-2 lab-scenario-3 lab-scenario-5 lab-scenario-6 lab-boot-without-data-disk lab-rebuild lab-destroy
+.PHONY: tools check check-quick lint hooks deploy deploy-new-disk new-disk require-disk lab-up lab-prepare lab-run lab-new-disk lab-test lab-verify lab-scenario-2 lab-scenario-3 lab-scenario-5 lab-scenario-6 lab-boot-without-data-disk lab-layout require-layout lab-rebuild lab-destroy
 
 tools: $(VENV)/.installed
 
@@ -41,12 +44,14 @@ check-quick: $(VENV)/.installed
 	ansible-playbook restore-drill.yml --syntax-check >/dev/null; \
 	echo "--- handler names"; \
 	"$$(head -1 "$$(command -v ansible-playbook)" | sed 's/^#!//')" tests/check_handler_names.py; \
+	echo "--- disk layout pre-flight"; \
+	tests/check-disk-layout.sh; \
 	echo "--- render the shell scripts"; \
 	ansible-playbook tests/render-scripts.yml -e render_dir="$$work/scripts/example" >/dev/null; \
 	ansible-playbook -i lab/inventory.yml tests/render-scripts.yml -e render_dir="$$work/scripts/lab" >/dev/null; \
 	echo "--- shellcheck"; \
 	find "$$work/scripts" -name '*.sh' -print0 | xargs -0 $(TOOLS)/shellcheck; \
-	$(TOOLS)/shellcheck -x lab/scenarios/*.sh lab/scenarios/remote/*.sh .githooks/pre-commit; \
+	$(TOOLS)/shellcheck -x lab/scenarios/*.sh lab/scenarios/remote/*.sh tests/check-disk-layout.sh .githooks/pre-commit; \
 	echo "--- ruff"; \
 	$(TOOLS)/ruff check --no-cache .
 
@@ -66,7 +71,10 @@ deploy-new-disk: require-disk
 new-disk: require-disk
 	$(DEPLOY) family-cloud.yml --tags disk_preparation -e disk_preparation_format=$(DISK)
 
-lab-up:
+require-layout:
+	@case "$(LAYOUT)" in full|remote_only|cold_only) ;; *) echo "ERROR: LAYOUT is '$(LAYOUT)'. Use full, remote_only or cold_only"; exit 1 ;; esac
+
+lab-up: require-layout
 	@test -f "$(SSH_PUBKEY)" || { echo "ERROR: $(SSH_PUBKEY) not found. Run: ssh-keygen -t ed25519"; exit 1; }
 	@$(MULTIPASS) info family-cloud >/dev/null 2>&1 || $(MULTIPASS) launch 24.04 --name family-cloud --cpus 2 --memory 4G --disk 25G
 	@$(MULTIPASS) info backup >/dev/null 2>&1 || $(MULTIPASS) launch 24.04 --name backup --cpus 1 --memory 1G --disk 10G
@@ -114,6 +122,14 @@ lab-scenario-2 lab-scenario-3 lab-scenario-5 lab-scenario-6:
 
 lab-boot-without-data-disk:
 	lab/scenarios/boot-without-data-disk.sh
+
+lab-layout: require-layout
+	@test "$(LAYOUT)" != full || { echo "ERROR: give the smaller disk layout to test: LAYOUT=remote_only or LAYOUT=cold_only"; exit 1; }
+	@$(MAKE) --no-print-directory lab-rebuild LAYOUT=$(LAYOUT)
+	@$(MAKE) --no-print-directory lab-run lab-test LAYOUT=$(LAYOUT)
+	@echo "OK: disk layout $(LAYOUT) passed, back to the full disk layout"
+	@$(MAKE) --no-print-directory lab-rebuild LAYOUT=full
+	@$(MAKE) --no-print-directory lab-run lab-test LAYOUT=full
 
 lab-rebuild:
 	-@for ip in $(LAB_IP) $(LAB_BACKUP_IP); do ssh-keygen -R "$$ip" >/dev/null 2>&1; done

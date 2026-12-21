@@ -80,3 +80,26 @@
 
 - name: Apply the drill unit
   ansible.builtin.meta: flush_handlers
+
+- name: Install the timer that starts the drill when it is due
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: /etc/systemd/system/{{ item }}
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - restore-drill-due.service
+    - restore-drill-due.timer
+  notify: Reload systemd for the restore drill
+  when: restore_drill_timer_enabled | bool
+
+- name: Apply the drill timer units
+  ansible.builtin.meta: flush_handlers
+
+- name: Start the timer that starts the drill when it is due
+  ansible.builtin.systemd:
+    name: restore-drill-due.timer
+    state: started
+    enabled: true
+  when: restore_drill_timer_enabled | bool

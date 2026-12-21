@@ -1,0 +1,56 @@
+---
+- name: Pull the cold disk and start an orchestrator run without it
+  block:
+    - name: Find the loop device of the cold disk
+      ansible.builtin.command: losetup -j {{ lab_cold_image }} -n -O NAME
+      register: lab_cold_loop
+      changed_when: false
+      failed_when: lab_cold_loop.stdout | length == 0
+
+    - name: Detach the cold disk
+      ansible.builtin.command: losetup -d {{ lab_cold_loop.stdout_lines | first }}
+      changed_when: true
+
+    - name: Start an orchestrator run with the cold disk missing
+      ansible.builtin.command: "{{ lab_orchestrator }}"
+      register: lab_pulled_run
+      changed_when: false
+      failed_when: false
+
+    - name: Look for files written in place of the cold disk
+      ansible.builtin.find:
+        paths: "{{ lab_cold_mount }}"
+        hidden: true
+        file_type: any
+      register: lab_pulled_files
+
+    - name: Check the orchestrator run failed without writing onto the root filesystem
+      ansible.builtin.assert:
+        that:
+          - lab_pulled_run.rc != 0
+          - "'failed to mount' in (lab_pulled_run.stdout + lab_pulled_run.stderr)"
+          - lab_pulled_files.matched == 0
+        fail_msg: >-
+          With the cold disk pulled the orchestrator run must fail at the mount and leave {{ lab_cold_mount }} empty.
+          Exit code {{ lab_pulled_run.rc }}, {{ lab_pulled_files.matched }} file(s) found.
+        success_msg: "OK: the orchestrator run stopped at the mount with the cold disk pulled, nothing written onto /"
+
+    - name: Read the notification sink after the failed run
+      ansible.builtin.command: cat {{ lab_sink_log }}
+      register: lab_sink
+      changed_when: false
+
+    - name: Check the failure reached Healthchecks only
+      ansible.builtin.assert:
+        that:
+          - lab_sink.stdout is search('/hc/weekly-c/fail')
+          - lab_sink.stdout is not search('weekly-c FAILED')
+        fail_msg: >-
+          Expected a Healthchecks /fail ping for weekly-c and no ntfy message or email
+          from the host. See {{ lab_sink_log }}.
+        success_msg: "OK: the failed orchestrator run was reported to Healthchecks, and nothing else"
+  always:
+    - name: Plug the cold disk back in
+      ansible.builtin.systemd:
+        name: lab-disks.service
+        state: restarted

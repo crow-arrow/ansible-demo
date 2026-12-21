@@ -5,6 +5,8 @@
 
 lab_test_password: "lab-test-password"
 
+family_cloud_disk_layout: full
+
 lab_cloud_host: "{{ groups['family_cloud'] | first }}"
 lab_backup_host: "{{ groups['backup_server'] | first }}"
 

@@ -1,0 +1,9 @@
+---
+family_cloud_disk_layout: remote_only
+backrest_fstab_mounts: []
+backrest_required_mounts:
+  - "{{ disk_a_path }}"
+backrest_repos:
+  - "{{ lab_repo_remote_b }}"
+backrest_plans:
+  - "{{ lab_plan_nightly_b }}"

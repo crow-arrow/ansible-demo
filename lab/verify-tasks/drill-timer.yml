@@ -1,0 +1,70 @@
+---
+- name: Read the timer that starts the restore drill when it is due
+  ansible.builtin.systemd:
+    name: restore-drill-due.timer
+  register: lab_drill_timer
+
+- name: Check the restore drill timer is enabled and waiting
+  ansible.builtin.assert:
+    that:
+      - lab_drill_timer.status.UnitFileState == 'enabled'
+      - lab_drill_timer.status.ActiveState == 'active'
+    fail_msg: >-
+      restore-drill-due.timer is {{ lab_drill_timer.status.UnitFileState }}
+      and {{ lab_drill_timer.status.ActiveState }}, not enabled and active.
+    success_msg: "OK: restore-drill-due.timer is enabled and waiting"
+
+- name: Make the restore drill due
+  ansible.builtin.file:
+    path: /var/lib/restore-drill/last-pass
+    state: absent
+
+- name: Start the restore drill as its timer does
+  ansible.builtin.systemd:
+    name: restore-drill-due.service
+    state: started
+  changed_when: true
+
+- name: Wait for the restore drill start and success pings
+  ansible.builtin.command: cat {{ lab_sink_log }}
+  register: lab_sink
+  until:
+    - lab_sink.stdout is search('/hc/restore-drill/start')
+    - lab_sink.stdout is search('/hc/restore-drill[?]|/hc/restore-drill/fail')
+  retries: 180
+  delay: 5
+  changed_when: false
+
+- name: Read the pass stamp of the restore drill
+  ansible.builtin.stat:
+    path: /var/lib/restore-drill/last-pass
+  register: lab_drill_stamp
+
+- name: Check the restore drill started by its timer passed
+  ansible.builtin.assert:
+    that:
+      - lab_sink.stdout is search('/hc/restore-drill[?]')
+      - lab_drill_stamp.stat.exists
+    fail_msg: "The restore drill started by restore-drill-due.service did not pass. See journalctl -u restore-drill."
+    success_msg: "OK: the timer started the restore drill, and it passed"
+
+- name: Read the time before the second start, with no restore drill due
+  ansible.builtin.command: date +%s.%N
+  register: lab_second_since
+  changed_when: false
+
+- name: Start the restore drill as its timer does, with no restore drill due
+  ansible.builtin.systemd:
+    name: restore-drill-due.service
+    state: started
+  changed_when: true
+
+- name: Read the restore drill log since the second start
+  ansible.builtin.import_tasks: drill-log-since-second-start.yml
+
+- name: Check the timer did not start a restore drill that is not due
+  ansible.builtin.assert:
+    that:
+      - lab_drill_second.stdout | length == 0
+    fail_msg: "restore-drill-due.service started the restore drill although a pass is recent. See journalctl -u restore-drill."
+    success_msg: "OK: no restore drill due, the timer started nothing"

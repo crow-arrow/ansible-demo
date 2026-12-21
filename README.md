@@ -3,8 +3,8 @@
 Ansible for a private family cloud on two hosts, with backups that are tested, not assumed:
 
 - **Family cloud host** (group `family_cloud`): hardened Ubuntu host, Immich for family
-  photos, Backrest (restic) with two copies of the data, the Beszel hub, optional
-  AmneziaWG exit VPN.
+  photos, Backrest (restic) with one or two copies of the data (see
+  [Disk layouts](#disk-layouts)), the Beszel hub, optional AmneziaWG exit VPN.
 - **Backup server** (group `backup_server`): a second machine in another place.
   Append-only restic repositories behind rest-server, so a compromised family cloud host
   cannot delete its backups.
@@ -15,7 +15,7 @@ address only, never on the internet. The terms used here are defined in
 [docs/adr/](docs/adr/):
 
 - [0001](docs/adr/0001-restore-drill-runs-by-handoff.md): the restore drill has no timer
-  of its own; the orchestrator run starts it.
+  of its own; the orchestrator run starts it. Without a cold disk it gets a weekly timer.
 - [0002](docs/adr/0002-cold-disk-services-without-privatetmp.md): the services that mount
   the cold disk run without `PrivateTmp`.
 - [0003](docs/adr/0003-alerts-come-from-healthchecks-not-the-hosts.md): Healthchecks
@@ -25,6 +25,36 @@ The steps to restore after a failure, with RTO and RPO, are in [RESTORE.md](REST
 
 Real hostnames, addresses and secrets are not in git. The public files are
 `inventories/example/` (placeholders) and `lab/` (test values for throwaway VMs).
+
+## Disk layouts
+
+The project needs at least one backup disk: disk B, the remote backup disk on the backup
+server, disk C, the cold disk, or both. A disk layout with disk A only is not supported,
+and the pre-flight play stops the run with a clear message. If you only need Immich
+without backups, install it separately: RESTORE.md and the restore drill do not apply to
+such an install.
+
+Choose the disk layout once, when you write the inventory, and set
+`family_cloud_disk_layout` in `group_vars/all`:
+
+| Disk layout | Disks | In the inventory | Restore drill | RPO |
+|---|---|---|---|---|
+| `full` | A, B, C | `remote-b` and `cold-c` in `backrest_repos`, `nightly-b` and `weekly-c` in `backrest_plans`, disk C in `backrest_fstab_mounts` and `backrest_required_mounts`, a host in `backup_server` | handed off by the orchestrator run | about a day |
+| `remote_only` | A, B | `remote-b` and `nightly-b` only, `backrest_fstab_mounts: []`, disk A alone in `backrest_required_mounts`, a host in `backup_server` | its own weekly timer, runs when due | about a day |
+| `cold_only` | A, C | `cold-c` and `weekly-c` only, disk C as in `full`, no host in `backup_server` | handed off by the orchestrator run | up to a week |
+
+The example inventory is `full`. The disk layout turns the parts of the roles on and off
+in one place, [group_vars/all.yml](group_vars/all.yml) next to the playbooks:
+the orchestrator run and its timer, and the timer of the restore drill. Do not set these
+switches in the inventory. Before any change the pre-flight play compares the inventory
+with the disk layout: the kind of each repository comes from its `uri` (a local path is
+on the cold disk, any other URI, such as `rest:`, on the backup server), and every
+mismatch is listed in one failure. A switch set in the inventory's group or host vars
+wins over the disk layout, so the pre-flight play lists it as a mismatch. One set in the
+inventory's `group_vars/all` has no effect: the file next to the playbooks wins over it.
+
+Changing the disk layout of a running install is not supported: the project covers an
+install with the chosen disk layout.
 
 ## Backups
 
@@ -109,7 +139,7 @@ or `restore_drill_interval_days`.
 
 ### Restore drill
 
-The orchestrator run starts it: after a successful backup it hands the cold disk off,
+With a cold disk (`full`, `cold_only`) the orchestrator run starts it: after a successful backup it hands the cold disk off,
 still mounted, when the restore drill is due, that is when no pass has happened within the
 drill interval of 27 days (`restore_drill_interval_days`): every fourth Saturday. The
 drill restores the snapshot the orchestrator run has just written and unmounts the disk at
@@ -121,13 +151,25 @@ handoff command itself fails, the orchestrator run unmounts the disk and reports
 as failed. The orchestrator timer does not make up a run missed while the host was off:
 the cold disk is attached only on Saturdays, so a late run would fail; Healthchecks
 reports the miss.
+
+Without a cold disk (`remote_only`) nothing hands off. There `restore-drill-due.timer`
+checks every Sunday at 05:00 (`restore_drill_on_calendar`) whether the drill is due, with
+the same drill interval, and starts it only then; a failed drill runs again the next
+Sunday. A check missed while the host was off runs after the next boot: no disk has to be
+attached.
+
+Both automatic starts call `restore-drill.sh --if-due`: the orchestrator run through
+`backrest_orchestrator_handoff_command`, the timer directly. The script refuses any other
+argument, so a wrong handoff command fails the orchestrator run and raises the `weekly-c`
+alert instead of running a drill every week.
+
 To run it now and see its log:
 
 ```bash
 ansible-playbook restore-drill.yml --ask-vault-pass
 ```
 
-Both start the same `restore-drill.service`, so a drill never doubles up: started while
+All of them start the same `restore-drill.service`, so a drill never doubles up: started while
 the drill handed off by the orchestrator run is running, the playbook waits for it and
 reports its result. A pass by hand counts like any other, so the next drill after an
 orchestrator run comes a drill interval later. The log is in `journalctl -u
@@ -163,7 +205,8 @@ ansible-galaxy collection install -r requirements.yml
 cp -r inventories/example inventories/prod
 ```
 
-Edit `inventories/prod/hosts.yml` and the `main.yml` files in `group_vars/`. Put real
+Edit `inventories/prod/hosts.yml` and the `main.yml` files in `group_vars/`, for the
+disk layout you have ([Disk layouts](#disk-layouts)). Put real
 secrets into the three `vault.yml` files, then encrypt them:
 
 ```bash
@@ -194,7 +237,8 @@ flag exists only in these targets: never put `disk_preparation_format` into the 
 The cold disk is not in the role: it is attached only for a backup, and a deploy must pass
 without it. Prepare it by hand ([P7](RESTORE.md#p7-prepare-a-new-cold-disk)).
 
-`family-cloud.yml` sets up base, firewall and Netbird on both hosts first: services bind to
+`family-cloud.yml` starts with a pre-flight play that changes nothing: it compares the
+inventory with the disk layout and checks the disks. Then it sets up base, firewall and Netbird on both hosts: services bind to
 the overlay address, and each host needs the other's. Then the family cloud host (the hub
 must be up before the backup server's agent registers), then the backup server. Run one
 part with tags:
@@ -218,7 +262,7 @@ ansible-playbook family-cloud.yml --ask-vault-pass --limit backup_server --tags 
 | `backup_server` | rest-server (append-only, private repositories), prune and repository check on the server |
 | `beszel` | Monitoring: the hub in a container, the agent as a hardened systemd service, hardware alerts |
 | `notify` | `notify-job`: results of monitored jobs to Healthchecks; `notify-check`: heartbeat and service checks |
-| `restore_drill` | The restore drill: handed off by every fourth orchestrator run, or now with `restore-drill.yml` |
+| `restore_drill` | The restore drill: handed off by every fourth orchestrator run, started by its own timer without a cold disk, or now with `restore-drill.yml` |
 
 Every download is pinned to a version and checked against a SHA-256 checksum. Admin UIs
 listen on `127.0.0.1` or the overlay only.
@@ -226,7 +270,8 @@ listen on `127.0.0.1` or the overlay only.
 ## How to test
 
 `make check` runs the checks of the CI without a VM: syntax check, unique handler names
-across roles, the rendered shell scripts through shellcheck, ruff, and ansible-lint.
+across roles, the pre-flight check of the disk layout against good and broken inventories
+(`tests/check-disk-layout.sh`), the rendered shell scripts through shellcheck, ruff, and ansible-lint.
 `make check-quick` is the same without ansible-lint, the slowest step. Both use ansible-lint,
 shellcheck and ruff from `.venv`, in the versions of `requirements-dev.txt` that the CI
 installs too; `make tools` makes the venv, and the checks make it again when the file
@@ -365,6 +410,13 @@ What to expect:
   with `make lab-test`. The scripts are in `lab/scenarios/`, the logs in
   `lab/.state/scenarios/`. Each takes 5 to 15 minutes. When a step in RESTORE.md
   changes, change its script in the same commit.
+- `make lab-layout LAYOUT=remote_only` and `LAYOUT=cold_only` test the smaller disk
+  layouts. Each rebuilds the lab, deploys that disk layout (`lab/layouts/<layout>.yml`;
+  `cold_only` uses `lab/inventory-cold-only.yml`, which has no backup server) and runs
+  `make lab-test`: the second deploy changes nothing, the host has the timers of its disk
+  layout and no others, and the restore drill passes. `remote_only` starts the drill as
+  its timer does. Then it rebuilds the lab with the full disk layout and runs `make
+  lab-test` again. About 30 minutes each.
 - `make lab-boot-without-data-disk` starts the family cloud host without disk A and
   checks that it comes up, Immich does not run, nothing lands in the empty mountpoint on
   the system disk and the `immich` check alerts. Then it puts the disk back, reboots,

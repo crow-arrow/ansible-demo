@@ -19,6 +19,16 @@ RPO:
 | The backup server is lost | No data loss. Only `cold-c` is a copy until the first `nightly-b`: `I_C + G_C` |
 | The cold disk fails | No data loss. Only `remote-b` is a copy until the next orchestrator run |
 
+The table is for the `full` disk layout ([README](../README.md#disk-layouts)). In the
+smaller disk layouts:
+
+- `remote_only`: the same RPO. When the backup server is lost, no copy is left until the
+  first `nightly-b` on a new one.
+- `cold_only`: `I_C + G_C` in place of `I_B + G_B` everywhere, up to a week. When the cold
+  disk fails, no copy is left until the first orchestrator run on a new one. After a
+  compromise the only copy is the cold disk, which the host could change. Every RTO
+  uses `R_C` in place of `R_B`.
+
 RTO:
 
 | Scenario | RTO |
@@ -190,3 +200,10 @@ Preliminary values: the time of the commands, without the time to read and type 
 | 2026-12-21 | 5. The backup server is lost, with the `disk_preparation` role | 443 MiB | about 2 min plus the new VM | P5 with the new disk 67 s, first `nightly-b` 8 s | Pass. No P7: the deploy with `-e disk_preparation_format=/dev/disk/by-id/lab-disk-b` partitions, formats and mounts the new disk B by UUID over an immutable mountpoint. `forget` from the family cloud host is refused, the server deletes the test snapshot; restore drill passes. |
 | 2026-12-21 | 6. The cold disk fails, with P7 for the cold disk only | 443 MiB | about 1.5 min | P7 1 s, `restic init` 4 s, orchestrator run 15 s | Pass. P7 with `parted` (partition `backup-c`) on the new disk C, new UUID and GUID in the inventory; `weekly-c` success, restore drill passes. |
 | 2026-12-21 | `chattr +i` under a mounted disk | - | - | - | Pass. Attribute removed by hand under the mounted disk B (bind mount of `/`); `--tags disk_preparation` sets it again (`changed=1` on the backup server only), the next run changes nothing; no bind mount or temporary directory left, rest-server keeps running. |
+| 2026-12-21 | Disk layout `remote_only` (`make lab-layout LAYOUT=remote_only`) | 318 MiB | - | - | Pass. Rebuilt lab with `remote-b` and `nightly-b` only: pre-flight passes, the second deploy changes nothing, `restore-drill-due.timer` is there and `backrest-orchestrator.timer` is not; `restore-drill-due.service` starts a due drill, which passes for `remote-b`, and starts nothing when no drill is due. Then the lab rebuilt as `full` passes `make lab-test`. 16 min in all. |
+| 2026-12-21 | Disk layout `cold_only` (`make lab-layout LAYOUT=cold_only`) | 318 MiB | - | - | Pass. Rebuilt lab without the backup server (`lab/inventory-cold-only.yml`), `cold-c` and `weekly-c` only: pre-flight passes, the second deploy changes nothing, only `backrest-orchestrator.timer`; the orchestrator run hands off to the drill, which passes for `cold-c`; a pulled cold disk fails the run without writing onto `/`. Then the lab rebuilt as `full` passes `make lab-test`. 14 min in all. |
+| 2026-12-21 | 2. The data disk fails, with the disk layouts | 318 MiB | about 1 min | `make lab-new-disk DISK=...` 7 s, `cold-c` 2 s, then `remote-b` under 1 s, database 16 s | Pass. P2 with the new steps 7, 8 and 13 in the `full` disk layout. 7 min with `make lab-test`. |
+| 2026-12-21 | 3. The family cloud host is lost, with the disk layouts | 318 MiB | about 4 min, of it 2.5 min deploy | `remote-b` 2 s, database 25 s, orchestrator run 21 s | Pass. 12 min with the new VM and `make lab-test`. |
+| 2026-12-21 | 5. The backup server is lost, with the disk layouts | 318 MiB | about 2 min plus the new VM | P5 with the new disk 86 s, first `nightly-b` 7 s | Pass. 10 min with the new VM and `make lab-test`. |
+| 2026-12-21 | 6. The cold disk fails, with the disk layouts | 318 MiB | about 1.5 min | P7 under 1 s, `restic init` 3 s, orchestrator run 15 s | Pass. The handoff command with `--if-due`. 8 min with `make lab-test`. |
+| 2026-12-21 | 4. The family cloud host is compromised, `cold_only` branch of step 12 | 318 MiB | about 2 min plus scenario 6 | `make deploy-new-disk` 52 s, `cold-c` 1 s, database 18 s | Pass. Lab in the `cold_only` disk layout, a `cold-c` snapshot, then two photos deleted and a second snapshot. New system disk stood in by removing the Immich database (the lab disk images live on the VM, a new VM would lose the cold disk), data disk wiped with the `wipefs` line, `make deploy-new-disk`. In P2 the cold disk stays mounted from step 4 to step 13; `restic diff` shows the two deleted photos, the snapshot before them restores them, sha256 identical. Then scenario 6 with a new cold disk and P6: the drill passes for `cold-c`. Found on the way: with the old database on a new data disk Immich does not start (its folder check misses the `.immich` files), so the new system disk of step 12 is needed. |

@@ -114,11 +114,13 @@
   hosts: family_cloud
   become: true
   gather_facts: false
+  vars_files:
+    - ../group_vars/all.yml
 
   vars:
-    lab_cold_disk: "{{ backrest_fstab_mounts | first }}"
+    lab_cold_disk: "{{ lab_cold_disk_mount }}"
     lab_cold_mount: "{{ lab_cold_disk.path }}"
-    lab_cold_repo: "{{ backrest_repos | selectattr('id', 'equalto', 'cold-c') | map(attribute='uri') | first }}"
+    lab_cold_repo: "{{ lab_repo_cold_c.uri }}"
     lab_cold_image: /var/lib/lab/disk-c.img
     lab_orchestrator: /usr/local/sbin/backrest-orchestrator.sh
     lab_immich_url: "http://{{ ansible_host }}:2283/api"
@@ -156,11 +158,13 @@
       register: lab_mounts
 
     - name: Read the attributes of the empty mountpoint
+      when: family_cloud_has_cold_disk | bool
       ansible.builtin.command: lsattr -d {{ lab_cold_mount }}
       register: lab_cold_attrs
       changed_when: false
 
     - name: Check the cold disk is unmounted and its mountpoint is immutable
+      when: family_cloud_has_cold_disk | bool
       ansible.builtin.assert:
         that:
           - lab_cold_mount not in (lab_mounts.content | b64decode).splitlines() | map('split') | map(attribute=1)
@@ -365,6 +369,7 @@
         success_msg: "OK: Immich is back, Healthchecks knows; the hub has its service check too"
 
     - name: Run nightly-b through the Backrest API
+      when: family_cloud_has_backup_server | bool
       ansible.builtin.uri:
         url: "http://{{ backrest_bind | default('127.0.0.1:9898') }}/v1.Backrest/Backup"
         method: POST
@@ -380,6 +385,7 @@
       no_log: true
 
     - name: Check nightly-b succeeded
+      when: family_cloud_has_backup_server | bool
       ansible.builtin.assert:
         that:
           - lab_nightly.status | default(0) == 200
@@ -387,6 +393,7 @@
         success_msg: "OK: nightly-b finished"
 
     - name: Wait for the nightly-b start and success pings
+      when: family_cloud_has_backup_server | bool
       ansible.builtin.command: cat {{ lab_sink_log }}
       register: lab_sink
       until:
@@ -396,149 +403,34 @@
       delay: 2
       changed_when: false
 
-    - name: Read the orchestrator timer
-      ansible.builtin.systemd:
-        name: backrest-orchestrator.timer
-      register: lab_orchestrator_timer
+    - name: Look for the units of each disk layout
+      ansible.builtin.stat:
+        path: /etc/systemd/system/{{ item }}
+      loop: [backrest-orchestrator.timer, restore-drill-due.timer]
+      register: lab_layout_units
 
-    - name: Check the orchestrator timer is enabled and waiting
+    - name: Keep which timer of each disk layout exists
+      ansible.builtin.set_fact:
+        lab_timer_exists: "{{ dict(lab_layout_units.results | map(attribute='item') | zip(lab_layout_units.results | map(attribute='stat.exists'))) }}"
+
+    - name: Check the host has the units of its disk layout and no others
       ansible.builtin.assert:
         that:
-          - lab_orchestrator_timer.status.UnitFileState == 'enabled'
-          - lab_orchestrator_timer.status.ActiveState == 'active'
+          - lab_timer_exists['backrest-orchestrator.timer'] == (backrest_orchestrator_timer_enabled | bool)
+          - lab_timer_exists['restore-drill-due.timer'] == (restore_drill_timer_enabled | bool)
         fail_msg: >-
-          backrest-orchestrator.timer is {{ lab_orchestrator_timer.status.UnitFileState }}
-          and {{ lab_orchestrator_timer.status.ActiveState }}, not enabled and active.
-        success_msg: "OK: backrest-orchestrator.timer is enabled and waiting"
+          Disk layout {{ family_cloud_disk_layout }}: backrest-orchestrator.timer
+          {{ 'exists' if lab_timer_exists['backrest-orchestrator.timer'] else 'is missing' }},
+          restore-drill-due.timer {{ 'exists' if lab_timer_exists['restore-drill-due.timer'] else 'is missing' }}.
+        success_msg: "OK: disk layout {{ family_cloud_disk_layout }} has the timers it needs and no others"
 
-    - name: Make the restore drill due
-      ansible.builtin.file:
-        path: /var/lib/restore-drill/last-pass
-        state: absent
+    - name: Run the orchestrator and the restore drill it hands off to
+      ansible.builtin.import_tasks: verify-tasks/orchestrator-runs.yml
+      when: family_cloud_has_cold_disk | bool
 
-    - name: Start an orchestrator run, without waiting for it
-      ansible.builtin.systemd:
-        name: backrest-orchestrator.service
-        state: started
-        no_block: true
-      changed_when: true
-
-    - name: Wait for the orchestrator run to hand the cold disk off to the restore drill
-      ansible.builtin.systemd:
-        name: restore-drill.service
-      register: lab_drill_unit
-      until: lab_drill_unit.status.ActiveState == 'activating'
-      retries: 120
-      delay: 5
-
-    - name: Run the restore drill as restore-drill.yml does, while the handed-off drill is running
-      ansible.builtin.include_role:
-        name: restore_drill
-        tasks_from: run
-
-    - name: Check restore-drill.yml waited for the restore drill on the handed-off cold disk
-      ansible.builtin.assert:
-        that:
-          - restore_drill_unit.status.ActiveState == 'activating'
-          - restore_drill_log.stdout is search('already mounted [(]handed off by the orchestrator run[)]')
-        fail_msg: >-
-          restore-drill.yml did not wait for the handed-off restore drill, or that drill
-          mounted the cold disk again instead of using the handed-off mount.
-          See journalctl -u restore-drill.
-        success_msg: "OK: the orchestrator run handed the cold disk off to the restore drill, and restore-drill.yml waited for it"
-
-    - name: Wait for the restore drill start and success pings
-      ansible.builtin.command: cat {{ lab_sink_log }}
-      register: lab_sink
-      until:
-        - lab_sink.stdout is search('/hc/restore-drill/start')
-        - lab_sink.stdout is search('/hc/restore-drill[?]')
-      retries: 15
-      delay: 2
-      changed_when: false
-
-    - name: Read mounted filesystems after the orchestrator run and the restore drill
-      ansible.builtin.slurp:
-        src: /proc/mounts
-      register: lab_mounts_after
-
-    - name: Check the cold disk is unmounted again
-      ansible.builtin.assert:
-        that:
-          - lab_cold_mount not in (lab_mounts_after.content | b64decode).splitlines() | map('split') | map(attribute=1)
-        fail_msg: "{{ lab_cold_mount }} is still mounted after the orchestrator run and the restore drill."
-        success_msg: "OK: the cold disk is unmounted again after the orchestrator run and the restore drill"
-
-    - name: Read the time before the second orchestrator run
-      ansible.builtin.command: date +%s.%N
-      register: lab_second_since
-      changed_when: false
-
-    - name: Start a second orchestrator run, with no restore drill due
-      ansible.builtin.systemd:
-        name: backrest-orchestrator.service
-        state: started
-      changed_when: true
-
-    - name: Read the restore drill log since the second orchestrator run
-      ansible.builtin.command:
-        argv:
-          - journalctl
-          - --no-pager
-          - --output=cat
-          - --unit=restore-drill.service
-          - --since=@{{ lab_second_since.stdout }}
-      register: lab_drill_second
-      changed_when: false
-
-    - name: Read mounted filesystems after the second orchestrator run
-      ansible.builtin.slurp:
-        src: /proc/mounts
-      register: lab_mounts_second
-
-    - name: Check the orchestrator run unmounted the cold disk itself
-      ansible.builtin.assert:
-        that:
-          - lab_drill_second.stdout | length == 0
-          - lab_cold_mount not in (lab_mounts_second.content | b64decode).splitlines() | map('split') | map(attribute=1)
-        fail_msg: >-
-          With no restore drill due, the orchestrator run must not hand off and must leave
-          {{ lab_cold_mount }} unmounted. See /var/log/backrest-orchestrator.log.
-        success_msg: "OK: no restore drill due, the orchestrator run unmounted the cold disk itself"
-
-    - name: Check the orchestrator run reported its success
-      ansible.builtin.command: cat {{ lab_sink_log }}
-      register: lab_sink
-      failed_when: lab_sink.stdout is not search('/hc/weekly-c[?]')
-      changed_when: false
-
-    - name: Count snapshots on the cold disk
-      block:
-        - name: Mount the cold disk read-only to inspect it
-          ansible.posix.mount:
-            path: "{{ lab_cold_mount }}"
-            src: "{{ lab_cold_disk.src }}"
-            fstype: "{{ lab_cold_disk.fstype }}"
-            opts: ro
-            state: ephemeral
-
-        - name: Find snapshot files in cold-c
-          ansible.builtin.find:
-            paths: "{{ lab_cold_repo }}/snapshots"
-            file_type: file
-          register: lab_cold_snapshots
-
-        - name: Check the orchestrator run created a snapshot
-          ansible.builtin.assert:
-            that:
-              - lab_cold_snapshots.matched > 0
-            fail_msg: "No snapshot in {{ lab_cold_repo }}. See /var/log/backrest-orchestrator.log on family-cloud."
-            success_msg: "OK: {{ lab_cold_snapshots.matched }} snapshot(s) in cold-c on the cold disk"
-      always:
-        - name: Unmount the cold disk again
-          ansible.posix.mount:
-            path: "{{ lab_cold_mount }}"
-            state: unmounted
+    - name: Run the restore drill from its own timer
+      ansible.builtin.import_tasks: verify-tasks/drill-timer.yml
+      when: not (family_cloud_has_cold_disk | bool)
 
     - name: Read the latest backup of each plan
       ansible.builtin.uri:
@@ -552,7 +444,7 @@
         url_username: admin
         url_password: "{{ lab_test_password }}"
         force_basic_auth: true
-      loop: [nightly-b, weekly-c]
+      loop: "{{ backrest_plans | map(attribute='id') | list }}"
       register: lab_plan_ops
       no_log: true
 
@@ -583,60 +475,8 @@
         label: "{{ item.plan }}"
 
     - name: Pull the cold disk and start an orchestrator run without it
-      block:
-        - name: Find the loop device of the cold disk
-          ansible.builtin.command: losetup -j {{ lab_cold_image }} -n -O NAME
-          register: lab_cold_loop
-          changed_when: false
-          failed_when: lab_cold_loop.stdout | length == 0
-
-        - name: Detach the cold disk
-          ansible.builtin.command: losetup -d {{ lab_cold_loop.stdout_lines | first }}
-          changed_when: true
-
-        - name: Start an orchestrator run with the cold disk missing
-          ansible.builtin.command: "{{ lab_orchestrator }}"
-          register: lab_pulled_run
-          changed_when: false
-          failed_when: false
-
-        - name: Look for files written in place of the cold disk
-          ansible.builtin.find:
-            paths: "{{ lab_cold_mount }}"
-            hidden: true
-            file_type: any
-          register: lab_pulled_files
-
-        - name: Check the orchestrator run failed without writing onto the root filesystem
-          ansible.builtin.assert:
-            that:
-              - lab_pulled_run.rc != 0
-              - "'failed to mount' in (lab_pulled_run.stdout + lab_pulled_run.stderr)"
-              - lab_pulled_files.matched == 0
-            fail_msg: >-
-              With the cold disk pulled the orchestrator run must fail at the mount and leave {{ lab_cold_mount }} empty.
-              Exit code {{ lab_pulled_run.rc }}, {{ lab_pulled_files.matched }} file(s) found.
-            success_msg: "OK: the orchestrator run stopped at the mount with the cold disk pulled, nothing written onto /"
-
-        - name: Read the notification sink after the failed run
-          ansible.builtin.command: cat {{ lab_sink_log }}
-          register: lab_sink
-          changed_when: false
-
-        - name: Check the failure reached Healthchecks only
-          ansible.builtin.assert:
-            that:
-              - lab_sink.stdout is search('/hc/weekly-c/fail')
-              - lab_sink.stdout is not search('weekly-c FAILED')
-            fail_msg: >-
-              Expected a Healthchecks /fail ping for weekly-c and no ntfy message or email
-              from the host. See {{ lab_sink_log }}.
-            success_msg: "OK: the failed orchestrator run was reported to Healthchecks, and nothing else"
-      always:
-        - name: Plug the cold disk back in
-          ansible.builtin.systemd:
-            name: lab-disks.service
-            state: restarted
+      ansible.builtin.import_tasks: verify-tasks/cold-disk-pulled.yml
+      when: family_cloud_has_cold_disk | bool
 
 - name: Verify the backup server
   hosts: backup_server

@@ -26,6 +26,10 @@ _Avoid_: offsite disk, disk B (for the role)
 A backup disk on the family cloud host that stays unmounted except while an orchestrator run or a restore drill uses it, so nothing on the running system can reach it the rest of the time. Disk C is the current cold disk.
 _Avoid_: cold backup disk (a cold backup is a backup of a stopped system), cold-storage disk, disk C (for the role)
 
+**Disk layout**:
+Which backup disks the family has next to the data disk. There are three: **full** (a remote backup disk and a cold disk), **remote only** (a remote backup disk, no cold disk) and **cold only** (a cold disk, no backup server). A data disk with no backup disk is not a disk layout of the family cloud.
+_Avoid_: setup, configuration, variant
+
 ## Access
 
 **Overlay**:
@@ -107,7 +111,7 @@ A restore drill that succeeded, however it was started: after a handoff or by ha
 _Avoid_: success, OK run
 
 **Drill interval**:
-How long a pass counts for: about four weeks, so the restore drill comes after every fourth orchestrator run.
+How long a pass counts for: about four weeks, so the restore drill comes after every fourth orchestrator run, or about every fourth week where there is no cold disk.
 _Avoid_: drill period, schedule
 
 **Due**:

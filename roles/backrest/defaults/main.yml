@@ -121,7 +121,7 @@ backrest_orchestrator_umount_delay_sec: 10
 # still mounted. Exit 0: it took them over and unmounts them itself. Exit 75:
 # it declined, the orchestrator unmounts them. Any other exit: the
 # orchestrator unmounts them and reports the run as failed. The restore
-# drill's "restore-drill.sh --after-backup" starts the drill on the same mount
+# drill's "restore-drill.sh --if-due" starts the drill on the same mount
 # when it is due. Empty: always unmount.
 backrest_orchestrator_handoff_command: []
 backrest_orchestrator_api_url: "http://{{ backrest_bind }}"
