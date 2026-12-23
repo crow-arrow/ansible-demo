@@ -109,6 +109,12 @@ backrest_orchestrator_api_password: "{{ lab_test_password }}"
 backrest_orchestrator_on_calendar: "2099-01-01 00:00:00"
 backrest_orchestrator_handoff_command: ["{{ restore_drill_script }}", --if-due]
 
+lab_overlay_stand_in_address: 198.51.100.10
+admin_ui_proxy_address: "{{ lab_overlay_stand_in_address }}"
+admin_ui_proxy_interface: lab-overlay
+admin_ui_proxy_uis:
+  - { name: backrest, port: 9898, target: "{{ backrest_bind }}" }
+
 beszel_hub_bind: "{{ ansible_host }}"
 beszel_user_email: "admin@example.com"
 beszel_user_password: "{{ lab_test_password }}"

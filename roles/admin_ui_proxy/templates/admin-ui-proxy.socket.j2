@@ -1,0 +1,9 @@
+[Unit]
+Description=Admin UI {{ item.name }} on the overlay address
+
+[Socket]
+ListenStream={{ admin_ui_proxy_address }}:{{ item.port }}
+FreeBind=yes
+
+[Install]
+WantedBy=sockets.target

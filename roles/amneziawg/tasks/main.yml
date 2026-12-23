@@ -75,11 +75,16 @@
   when: not ansible_check_mode
   tags: [amneziawg, check]
 
-- name: Assert the UI is reachable from localhost only
+- name: Assert the UI is reachable from localhost and the admin UI proxy only
   ansible.builtin.assert:
     that:
       - amneziawg_ui_bind.stdout_lines | length > 0
-      - amneziawg_ui_bind.stdout_lines | reject('match', '^127\.0\.0\.1:') | list | length == 0
-    fail_msg: "wg-easy UI is not bound to 127.0.0.1:{{ amneziawg_ui_port }} only. Got: {{ amneziawg_ui_bind.stdout_lines }}"
+      - amneziawg_ui_bind.stdout_lines | reject('match', '^127\.0\.0\.1:') | reject('in', amneziawg_ui_proxy_listeners) | list | length == 0
+    fail_msg: >-
+      wg-easy UI listens on more than 127.0.0.1:{{ amneziawg_ui_port }} and the admin UI proxy
+      on the overlay address. Got: {{ amneziawg_ui_bind.stdout_lines }}
+  vars:
+    amneziawg_ui_proxy_listeners:
+      - "{{ amneziawg_ui_proxy_address }}:{{ amneziawg_ui_port }}"
   when: not ansible_check_mode
   tags: [amneziawg, check]

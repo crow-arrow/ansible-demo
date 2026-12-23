@@ -83,6 +83,11 @@ backrest_orchestrator_on_calendar: "Sat *-*-* 04:30:00"
 backrest_orchestrator_handoff_command: ["{{ restore_drill_script }}", --if-due]
 backrest_notify_command: /usr/local/bin/notify-job
 
+admin_ui_proxy_uis: >-
+  {{ [{'name': 'backrest', 'port': 9898, 'target': backrest_bind}]
+     + ([{'name': 'amneziawg', 'port': amneziawg_ui_port, 'target': '127.0.0.1:' ~ amneziawg_ui_port}]
+        if amneziawg_enabled | bool else []) }}
+
 beszel_hub_bind: "{{ netbird_ip }}"
 beszel_agent_extra_filesystems:
   - { src: "{{ disk_a_path }}", name: disk-a }

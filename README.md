@@ -9,8 +9,8 @@ Ansible for a private family cloud on two hosts, with backups that are tested, n
   Append-only restic repositories behind rest-server, so a compromised family cloud host
   cannot delete its backups.
 
-Both hosts join the Netbird overlay. Immich, the hub and rest-server listen on the overlay
-address only, never on the internet. The terms used here are defined in
+Both hosts join the Netbird overlay. Immich, the hub, rest-server and the Backrest admin UI
+listen on the overlay address only, never on the internet. The terms used here are defined in
 [GLOSSARY.md](GLOSSARY.md), and the decisions that are hard to reverse are recorded in
 [docs/adr/](docs/adr/):
 
@@ -20,6 +20,8 @@ address only, never on the internet. The terms used here are defined in
   the cold disk run without `PrivateTmp`.
 - [0003](docs/adr/0003-alerts-come-from-healthchecks-not-the-hosts.md): Healthchecks
   alerts a person about monitored jobs; the hosts send no alerts themselves.
+- [0004](docs/adr/0004-admin-uis-reach-the-overlay-through-systemd-socket-proxyd.md): admin
+  UIs that listen on `127.0.0.1` reach the overlay through `systemd-socket-proxyd`.
 
 The steps to restore after a failure, with RTO and RPO, are in [RESTORE.md](RESTORE.md).
 
@@ -195,6 +197,27 @@ The access policy, set in the Netbird dashboard, decides which peer may reach wh
 Nothing else.
 Without the third rule the backup server drops out of the hub. Netbird Cloud is the default; set `netbird_management_url` for a self-hosted one.
 
+### Admin UIs
+
+The admin opens every admin UI over the overlay, from a device of the admin
+(`<family-cloud-address>`: the overlay address of the family cloud host):
+
+| Admin UI | Address | How |
+|---|---|---|
+| Backrest | `http://<family-cloud-address>:9898` | Backrest listens on `127.0.0.1:9898`; the `admin_ui_proxy` role passes the overlay port to it |
+| Beszel hub | `http://<family-cloud-address>:8090` | the hub listens on the overlay address |
+| AmneziaWG (optional) | `http://<family-cloud-address>:51821` | as Backrest, when `amneziawg_enabled` is true |
+
+Backrest stays on `127.0.0.1`, so the orchestrator run and the restore drill never depend
+on Netbird. For each entry of `admin_ui_proxy_uis` the role installs a socket on the
+overlay address and a `systemd-socket-proxyd` service that passes connections to the UI;
+the socket binds even before Netbird is up. Each UI keeps its own login. Reasons and the
+other options: [ADR 0004](docs/adr/0004-admin-uis-reach-the-overlay-through-systemd-socket-proxyd.md).
+
+If the overlay does not work on the host, open an SSH tunnel instead, for example
+`ssh -N -L 9898:127.0.0.1:9898 <family-cloud>`, and open `http://127.0.0.1:9898`
+([P8](RESTORE.md#p8-open-the-backrest-admin-ui)).
+
 ## Setup
 
 ```bash
@@ -259,6 +282,7 @@ ansible-playbook family-cloud.yml --ask-vault-pass --limit backup_server --tags 
 | `immich` | Immich in Docker Compose, bound to the overlay address, data on the data disk |
 | `amneziawg` | Optional exit VPN (`amnezia-wg-easy`), no access to the overlay or private networks |
 | `backrest` | Backrest service, repositories and plans, the orchestrator run for the cold disk (plan weekly-c) |
+| `admin_ui_proxy` | Admin UIs that listen on `127.0.0.1` reach the overlay address through `systemd-socket-proxyd` |
 | `backup_server` | rest-server (append-only, private repositories), prune and repository check on the server |
 | `beszel` | Monitoring: the hub in a container, the agent as a hardened systemd service, hardware alerts |
 | `notify` | `notify-job`: results of monitored jobs to Healthchecks; `notify-check`: heartbeat and service checks |

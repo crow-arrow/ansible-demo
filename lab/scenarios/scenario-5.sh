@@ -19,9 +19,10 @@ start=$(date +%s)
 playbook family-cloud.yml --flush-cache -e disk_preparation_format=/dev/disk/by-id/lab-disk-b
 echo "TIME deploy-new-disk: $(( $(date +%s) - start ))s"
 
-log "scenario 5 steps 11 to 15"
+log "scenario 5 steps 10 to 15"
 password_file=$(lab_test_password | copy_secret_to_vm family-cloud)
-on_vm_result family-cloud append-only-check.sh "$LAB_BACKUP_IP" "$password_file"
+admin_ui="$(lab_var family_cloud lab_overlay_stand_in_address):9898"
+on_vm_result family-cloud append-only-check.sh "$LAB_BACKUP_IP" "$password_file" "$admin_ui"
 snapshot=$vm_result
 on_vm backup forget-on-server.sh "$snapshot"
 

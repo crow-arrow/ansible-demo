@@ -1,0 +1,73 @@
+---
+- name: Check the admin UI proxy settings
+  ansible.builtin.assert:
+    that:
+      - admin_ui_proxy_address is match('^[0-9]+(\.[0-9]+){3}$')
+      - admin_ui_proxy_uis | map(attribute='name') | select('match', '^[a-z0-9-]+$') | list | length == admin_ui_proxy_uis | length
+      - admin_ui_proxy_uis | map(attribute='name') | unique | list | length == admin_ui_proxy_uis | length
+      - admin_ui_proxy_uis | map(attribute='target') | select('match', '^127\.0\.0\.1:[0-9]+$') | list | length == admin_ui_proxy_uis | length
+    fail_msg: >-
+      admin_ui_proxy_address must be the overlay IPv4 address of the host, got '{{ admin_ui_proxy_address }}'.
+      Each entry of admin_ui_proxy_uis needs a unique name of a-z, 0-9 and '-', and a target 127.0.0.1:<port>.
+  when: admin_ui_proxy_uis | length > 0
+  tags: [admin_ui_proxy]
+
+- name: Install the overlay sockets of the admin UIs
+  ansible.builtin.template:
+    src: admin-ui-proxy.socket.j2
+    dest: /etc/systemd/system/admin-ui-proxy-{{ item.name }}.socket
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ admin_ui_proxy_uis }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: admin_ui_proxy_sockets
+  notify: Reload systemd for the admin UI proxies
+  tags: [admin_ui_proxy]
+
+- name: Install the proxy services of the admin UIs
+  ansible.builtin.template:
+    src: admin-ui-proxy.service.j2
+    dest: /etc/systemd/system/admin-ui-proxy-{{ item.name }}.service
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ admin_ui_proxy_uis }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: admin_ui_proxy_services
+  notify: Reload systemd for the admin UI proxies
+  tags: [admin_ui_proxy]
+
+- name: Apply the admin UI proxy units
+  ansible.builtin.meta: flush_handlers
+  tags: [admin_ui_proxy]
+
+- name: Open the admin UI ports on the overlay address and interface only
+  community.general.ufw:
+    rule: allow
+    interface: "{{ admin_ui_proxy_interface }}"
+    direction: in
+    to_ip: "{{ admin_ui_proxy_address }}"
+    port: "{{ item.port | string }}"
+    proto: tcp
+    comment: "admin UI {{ item.name }}: overlay only, Netbird access policy admits only admin devices"
+  loop: "{{ admin_ui_proxy_uis }}"
+  loop_control:
+    label: "{{ item.name }}"
+  tags: [admin_ui_proxy, ufw]
+
+- name: Start the overlay sockets, restart those whose units changed
+  ansible.builtin.systemd:
+    name: admin-ui-proxy-{{ item.name }}.socket
+    state: "{{ 'restarted' if admin_ui_proxy_changed | intersect([item.name]) | length > 0 else 'started' }}"
+    enabled: true
+  vars:
+    admin_ui_proxy_changed: >-
+      {{ (admin_ui_proxy_sockets.results + admin_ui_proxy_services.results)
+         | selectattr('changed') | map(attribute='item.name') | unique | list }}
+  loop: "{{ admin_ui_proxy_uis }}"
+  loop_control:
+    label: "{{ item.name }}"
+  tags: [admin_ui_proxy]
