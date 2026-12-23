@@ -1,0 +1,22 @@
+[Unit]
+Description=Pass admin UI {{ item.name }} connections from the overlay to {{ item.target }}
+Requires=admin-ui-proxy-{{ item.name }}.socket
+After=admin-ui-proxy-{{ item.name }}.socket
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd {{ item.target }}
+DynamicUser=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+CapabilityBoundingSet=
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native

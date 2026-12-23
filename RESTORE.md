@@ -320,6 +320,22 @@ system on the partition. Steps 1 and 2 also find a new data disk or remote backu
    sudo blkid -s UUID -o value /dev/disk/by-id/<disk-id>-part1
    ```
 
+### P8. Open the Backrest admin UI
+
+Backrest listens only on `127.0.0.1` of the family cloud host. The admin UI is on the
+overlay address, port 9898.
+
+1. On a device of the admin in the overlay, open `http://<family-cloud-address>:9898`.
+2. Log in as `admin`.
+3. If the page does not open, the overlay can be down on the family cloud host. This
+   occurs on a rebuilt host before P5. Then use an SSH tunnel. On your computer, do:
+
+   ```bash
+   ssh -N -L 9898:127.0.0.1:9898 <family-cloud>
+   ```
+
+   Open `http://127.0.0.1:9898`. Stop the tunnel with Ctrl+C when you are done.
+
 ## 1. Some photos are deleted
 
 Lab run: 2026-12-19, see the [lab log](docs/restore-notes.md#lab-log).
@@ -696,7 +712,8 @@ Lab run: 2026-12-21, see the [lab log](docs/restore-notes.md#lab-log).
    partitions and formats the new remote backup disk first, writes it to `/etc/fstab` and
    mounts it. If the run fails after it made the file system, run `make deploy`. Verify:
    `findmnt /mnt/backup-b` on the backup server shows the new disk.
-10. Verify: in the Backrest admin UI, the repository `remote-b` has no error.
+10. Open the Backrest admin UI ([P8](#p8-open-the-backrest-admin-ui)). Verify: the
+    repository `remote-b` has no error.
 11. In the Backrest admin UI, start the plan `nightly-b` now.
 12. Verify: `nightly-b` sends a success. Write down the time.
 13. On the family cloud host, make a test snapshot:

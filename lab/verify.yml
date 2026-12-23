@@ -127,8 +127,14 @@
     lab_immich_dumps: "{{ immich_upload_location }}/backups"
     lab_immich_photos: [lab-2023.jpg, lab-2024.jpg, lab-2025.jpg]
     lab_check_job: immich
+    lab_backrest_ui: "{{ admin_ui_proxy_uis | selectattr('name', 'equalto', 'backrest') | first }}"
 
   tasks:
+    - name: Load the backrest role defaults, which the admin UI list reads
+      ansible.builtin.import_role:
+        name: backrest
+      when: false
+
     - name: Clear the notification sink log
       ansible.builtin.command: truncate -c -s 0 {{ lab_sink_log }}
       changed_when: true
@@ -151,6 +157,43 @@
           - ansible_facts.services['backrest.service'].state | default('') == 'running'
         fail_msg: "backrest.service is not running. See 'journalctl -u backrest'."
         success_msg: "OK: Backrest is running"
+
+    - name: Open the Backrest admin UI on the stand-in overlay address
+      ansible.builtin.uri:
+        url: "http://{{ admin_ui_proxy_address }}:{{ lab_backrest_ui.port }}/"
+        url_username: admin
+        url_password: "{{ lab_test_password }}"
+        force_basic_auth: true
+      register: lab_backrest_ui_page
+      until: lab_backrest_ui_page.status == 200
+      retries: 15
+      delay: 2
+      no_log: true
+
+    - name: Read the listeners of the Backrest admin UI port
+      ansible.builtin.command: ss -lntH 'sport = :{{ lab_backrest_ui.port }}'
+      register: lab_backrest_ui_listeners
+      changed_when: false
+
+    - name: Check Backrest listens on loopback and its admin UI on the overlay address only
+      ansible.builtin.assert:
+        that:
+          - lab_listen_addresses | sort == [admin_ui_proxy_address ~ ':' ~ lab_backrest_ui.port, lab_backrest_ui.target] | sort
+        fail_msg: >-
+          Port {{ lab_backrest_ui.port }} must be open on {{ lab_backrest_ui.target }} (Backrest) and on
+          {{ admin_ui_proxy_address }} (admin-ui-proxy-backrest.socket) only. Got: {{ lab_listen_addresses }}
+        success_msg: "OK: the Backrest admin UI answers on the overlay address, Backrest itself listens on loopback only"
+      vars:
+        lab_listen_addresses: "{{ lab_backrest_ui_listeners.stdout_lines | map('split') | map(attribute=3) | list }}"
+
+    - name: Check the Backrest admin UI port is closed on the LAN address
+      ansible.builtin.wait_for:
+        host: "{{ ansible_host }}"
+        port: "{{ lab_backrest_ui.port }}"
+        state: stopped
+        timeout: 10
+      delegate_to: localhost
+      become: false
 
     - name: Read mounted filesystems
       ansible.builtin.slurp:
@@ -424,13 +467,35 @@
           restore-drill-due.timer {{ 'exists' if lab_timer_exists['restore-drill-due.timer'] else 'is missing' }}.
         success_msg: "OK: disk layout {{ family_cloud_disk_layout }} has the timers it needs and no others"
 
-    - name: Run the orchestrator and the restore drill it hands off to
-      ansible.builtin.import_tasks: verify-tasks/orchestrator-runs.yml
-      when: family_cloud_has_cold_disk | bool
+    - name: Run the backups with the overlay down, as when Netbird stops
+      block:
+        - name: Delete the stand-in overlay interface and its address
+          ansible.builtin.command: ip link delete lab-overlay
+          changed_when: true
 
-    - name: Run the restore drill from its own timer
-      ansible.builtin.import_tasks: verify-tasks/drill-timer.yml
-      when: not (family_cloud_has_cold_disk | bool)
+        - name: Run the orchestrator and the restore drill it hands off to
+          ansible.builtin.import_tasks: verify-tasks/orchestrator-runs.yml
+          when: family_cloud_has_cold_disk | bool
+
+        - name: Run the restore drill from its own timer
+          ansible.builtin.import_tasks: verify-tasks/drill-timer.yml
+          when: not (family_cloud_has_cold_disk | bool)
+      always:
+        - name: Create the stand-in overlay interface again
+          ansible.builtin.command: networkctl reload
+          changed_when: true
+
+    - name: Open the Backrest admin UI again, through the socket that outlived its address
+      ansible.builtin.uri:
+        url: "http://{{ admin_ui_proxy_address }}:{{ lab_backrest_ui.port }}/"
+        url_username: admin
+        url_password: "{{ lab_test_password }}"
+        force_basic_auth: true
+      register: lab_backrest_ui_page_again
+      until: lab_backrest_ui_page_again.status == 200
+      retries: 15
+      delay: 2
+      no_log: true
 
     - name: Read the latest backup of each plan
       ansible.builtin.uri:

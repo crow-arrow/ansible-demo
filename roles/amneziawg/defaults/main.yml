@@ -8,7 +8,7 @@ amneziawg_image: "ghcr.io/w0rng/amnezia-wg-easy:14"
 amneziawg_project_dir: /opt/amneziawg
 amneziawg_host: ""            # public DNS name or IP clients connect to
 amneziawg_port_udp: 51820
-amneziawg_ui_port: 51821      # bound to 127.0.0.1 only; use an SSH tunnel
+amneziawg_ui_port: 51821      # bound to 127.0.0.1; the overlay reaches it through admin_ui_proxy_uis
 amneziawg_default_dns: "1.1.1.1, 9.9.9.9"
 amneziawg_mtu: 1280
 amneziawg_allowed_ips: "0.0.0.0/0"
@@ -27,6 +27,9 @@ amneziawg_blocked_ranges:
 
 # UI password comes from vault. Fixed bcrypt salt keeps the hash idempotent:
 # exactly 22 characters from [./A-Za-z0-9].
+# Overlay address where the admin UI proxy may also listen on the UI port.
+amneziawg_ui_proxy_address: "{{ admin_ui_proxy_address | default('') }}"
+
 amneziawg_ui_password: "{{ vault_amneziawg_ui_password | default('') }}"
 amneziawg_bcrypt_salt: "ExampleSaltValue000001"
 

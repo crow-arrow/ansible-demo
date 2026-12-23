@@ -2,23 +2,24 @@
 set -euo pipefail
 backup_ip=$1
 api_password_file=$2
+admin_ui=$3
 restic_bin=/var/lib/backrest/data/restic
 
 work=$(mktemp -d /var/tmp/append-only-check.XXXXXX)
 trap 'rm -rf --one-file-system -- "$work"; rm -f -- "$api_password_file"' EXIT
-printf 'machine 127.0.0.1 login admin password %s\n' "$(cat "$api_password_file")" > "$work/netrc"
+printf 'machine %s login admin password %s\n' "${admin_ui%:*}" "$(cat "$api_password_file")" > "$work/netrc"
 rm -f -- "$api_password_file"
 
-echo "=== $(date +%T) scenario 5 step 11: start nightly-b now, the API call of the UI button"
+echo "=== $(date +%T) scenario 5 steps 10 and 11, P8: start nightly-b now, the API call of the button in the admin UI on the overlay"
 for _ in $(seq 1 30); do
-  if curl -fsS -o /dev/null --netrc-file "$work/netrc" http://127.0.0.1:9898/; then
+  if curl -fsS -o /dev/null --netrc-file "$work/netrc" "http://$admin_ui/"; then
     break
   fi
   sleep 2
 done
 start=$(date +%s)
 curl -fsS --netrc-file "$work/netrc" -H 'Content-Type: application/json' \
-  -d '{"value":"nightly-b"}' http://127.0.0.1:9898/v1.Backrest/Backup
+  -d '{"value":"nightly-b"}' "http://$admin_ui/v1.Backrest/Backup"
 echo
 echo "TIME nightly-b: $(( $(date +%s) - start ))s"
 

@@ -46,6 +46,8 @@
       tags: [immich]
     - role: backrest
       tags: [backrest]
+    - role: admin_ui_proxy
+      tags: [admin_ui_proxy]
     - role: restore_drill
       tags: [restore_drill]
     - role: beszel

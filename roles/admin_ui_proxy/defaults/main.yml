@@ -1,0 +1,12 @@
+---
+# Admin UIs on 127.0.0.1 reach the overlay through systemd-socket-proxyd (ADR 0004).
+
+# Address the sockets listen on. FreeBind lets them bind before Netbird is up.
+admin_ui_proxy_address: "{{ netbird_ip | default('') }}"
+# Interface of that address: ufw admits the ports only on it.
+admin_ui_proxy_interface: wt0
+
+# One socket and one proxy service per UI (admin-ui-proxy-<name>.socket):
+#   - { name: backrest, port: 9898, target: "{{ backrest_bind }}" }
+# name: a-z, 0-9 and '-'; port: on admin_ui_proxy_address; target: 127.0.0.1:<port>.
+admin_ui_proxy_uis: []

@@ -165,6 +165,9 @@ playbook. These items are lost:
 - The Immich app itself. The lab checks only the answer of the server.
 - The name of the thumbnail job in the Immich admin UI. The lab started the job with the API.
 - The Netbird steps: the lab has no overlay.
+- P8 from a device of the admin over Netbird. The lab opens the Backrest admin UI on a
+  stand-in overlay address on the family cloud host itself, and does not try the SSH
+  tunnel.
 - The browser steps of scenario 1: the Immich trash, the upload in the web UI and the
   albums. The lab did these steps with the Immich API.
 - The Immich CLI in step 18 of scenario 1. The lab uploaded with the same API and an
@@ -207,3 +210,5 @@ Preliminary values: the time of the commands, without the time to read and type 
 | 2026-12-21 | 5. The backup server is lost, with the disk layouts | 318 MiB | about 2 min plus the new VM | P5 with the new disk 86 s, first `nightly-b` 7 s | Pass. 10 min with the new VM and `make lab-test`. |
 | 2026-12-21 | 6. The cold disk fails, with the disk layouts | 318 MiB | about 1.5 min | P7 under 1 s, `restic init` 3 s, orchestrator run 15 s | Pass. The handoff command with `--if-due`. 8 min with `make lab-test`. |
 | 2026-12-21 | 4. The family cloud host is compromised, `cold_only` branch of step 12 | 318 MiB | about 2 min plus scenario 6 | `make deploy-new-disk` 52 s, `cold-c` 1 s, database 18 s | Pass. Lab in the `cold_only` disk layout, a `cold-c` snapshot, then two photos deleted and a second snapshot. New system disk stood in by removing the Immich database (the lab disk images live on the VM, a new VM would lose the cold disk), data disk wiped with the `wipefs` line, `make deploy-new-disk`. In P2 the cold disk stays mounted from step 4 to step 13; `restic diff` shows the two deleted photos, the snapshot before them restores them, sha256 identical. Then scenario 6 with a new cold disk and P6: the drill passes for `cold-c`. Found on the way: with the old database on a new data disk Immich does not start (its folder check misses the `.immich` files), so the new system disk of step 12 is needed. |
+| 2026-12-21 | Admin UIs over the overlay (`make lab-test`) | 318 MiB | - | - | Pass. The second deploy changes nothing. The Backrest admin UI answers on the stand-in overlay address (dummy interface `lab-overlay`, 198.51.100.10); port 9898 is open only on `127.0.0.1` and that address, and closed on the LAN address. The orchestrator run and the restore drill pass with the stand-in interface deleted; after it is back, the UI answers again through the same socket (`FreeBind`). |
+| 2026-12-21 | 5. The backup server is lost, with P8 | 318 MiB | about 2 min plus the new VM | P5 with the new disk 69 s, first `nightly-b` 8 s | Pass. Steps 10 and 11 call the Backrest API on the stand-in overlay address, as P8 opens the admin UI. Scenario steps 3 min with the new VM; the run log shows 7.3 h because the controller slept during the return to the baseline. |
