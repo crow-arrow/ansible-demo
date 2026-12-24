@@ -6,31 +6,7 @@ Ansible for a private family photo cloud on two hosts, with backups that are tes
 It runs [Immich](https://immich.app) at home, keeps a copy in another place that a compromised
 host cannot delete, and restores from the backups on a schedule to prove that they work.
 
-```mermaid
-flowchart TB
-    family["Family phones and laptops"]
-
-    subgraph cloud["Family cloud host"]
-        immich["Immich, photos on data disk A"]
-        backrest["Backrest (restic)"]
-        diskC[("Cold disk C<br/>unmounted between runs")]
-        drill["Restore drill"]
-    end
-
-    subgraph backup["Backup server, another place"]
-        diskB[("Remote backup disk B<br/>append-only rest-server")]
-    end
-
-    hc["Healthchecks alerts a person"]
-
-    family -- "Netbird" --> immich
-    immich --> backrest
-    backrest -- "every week" --> diskC
-    backrest -- "every night, Netbird" --> diskB
-    diskC -. "test restore" .-> drill
-    diskB -. "test restore" .-> drill
-    drill -- "result" --> hc
-```
+![Overview: family devices reach Immich over Netbird. Backrest backs up every night to the off-site backup server and every week to a cold disk. The restore drill tests both backups and reports to Healthchecks.](docs/overview.svg)
 
 ## Main decisions
 

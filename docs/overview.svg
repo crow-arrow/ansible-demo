@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 330" role="img" aria-labelledby="title desc" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">
+  <title id="title">Family cloud overview</title>
+  <desc id="desc">Family devices reach Immich over Netbird. Backrest backs up every night to the remote backup disk and every week to the cold disk. The restore drill tests both and reports to Healthchecks.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#475569"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="918" height="328" rx="10" fill="#ffffff" stroke="#cbd5e1"/>
+
+  <g fill="#f1f5f9" stroke="#94a3b8">
+    <rect x="180" y="20" width="490" height="290" rx="8"/>
+    <rect x="712" y="20" width="188" height="142" rx="8"/>
+  </g>
+  <g font-size="14" font-weight="600" fill="#334155">
+    <text x="425" y="44">Family cloud host</text>
+    <text x="806" y="44">Backup server, off-site</text>
+  </g>
+
+  <g stroke-width="1.5">
+    <g fill="#ffffff" stroke="#64748b">
+      <rect x="20" y="75" width="110" height="56" rx="6"/>
+      <rect x="760" y="244" width="140" height="56" rx="6"/>
+    </g>
+    <g fill="#dbeafe" stroke="#2563eb">
+      <rect x="200" y="75" width="130" height="56" rx="6"/>
+      <rect x="380" y="75" width="120" height="56" rx="6"/>
+    </g>
+    <g fill="#dcfce7" stroke="#16a34a">
+      <rect x="728" y="75" width="156" height="66" rx="6"/>
+      <rect x="320" y="220" width="160" height="66" rx="6"/>
+    </g>
+    <rect x="565" y="225" width="90" height="56" rx="6" fill="#fef3c7" stroke="#d97706"/>
+  </g>
+
+  <g font-size="14" font-weight="600" fill="#0f172a">
+    <text x="75" y="99">Family</text>
+    <text x="265" y="99">Immich</text>
+    <text x="440" y="99">Backrest</text>
+    <text x="806" y="103">Remote disk B</text>
+    <text x="400" y="248">Cold disk C</text>
+    <text x="610" y="249">Restore</text>
+    <text x="610" y="267">drill</text>
+    <text x="830" y="268">Healthchecks</text>
+  </g>
+  <g font-size="12" fill="#475569">
+    <text x="75" y="117">phones, laptops</text>
+    <text x="265" y="117">photos on disk A</text>
+    <text x="440" y="117">restic</text>
+    <text x="806" y="123">append-only server</text>
+    <text x="400" y="268">unmounted between runs</text>
+    <text x="830" y="286">alerts a person</text>
+  </g>
+
+  <g fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)">
+    <path d="M130 103 H198"/>
+    <path d="M330 103 H378"/>
+    <path d="M500 103 H726"/>
+    <path d="M440 131 V218"/>
+    <path d="M655 268 H758"/>
+    <path d="M480 253 H563" stroke-dasharray="5 4"/>
+    <path d="M742 141 V240 H657" stroke-dasharray="5 4"/>
+  </g>
+  <g font-size="12" fill="#334155">
+    <text x="155" y="94">Netbird</text>
+    <text x="585" y="94">every night, over Netbird</text>
+    <text x="450" y="180" text-anchor="start">every week</text>
+    <text x="522" y="244">test restore</text>
+    <text x="750" y="205" text-anchor="start">test restore</text>
+    <text x="708" y="285">result</text>
+  </g>
+</svg>
