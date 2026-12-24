@@ -6,7 +6,7 @@
 # network with a setup key and exposes the peer's overlay address as the
 # fact netbird_ip (cached, so a run with --limit still sees the other host's).
 # Services bind to that address: Immich, the Beszel hub, rest-server.
-# Who may reach what is a Netbird access policy, see README.md.
+# Who may reach what is a Netbird access policy, see docs/architecture.md.
 
 # Setup key from the Netbird dashboard (reusable or one-off). Vault only.
 netbird_setup_key: "{{ vault_netbird_setup_key | default('') }}"

@@ -10,7 +10,7 @@ The RTO and RPO formulas, the reasons for the steps and the lab log are in
 [docs/restore-notes.md](docs/restore-notes.md).
 
 The steps are written for the `full` disk layout. In a smaller disk layout
-([README](README.md#disk-layouts)), the Layouts column below says which scenarios apply,
+([docs/setup.md](docs/setup.md#disk-layouts)), the Layouts column below says which scenarios apply,
 and:
 
 - `remote_only` has no cold disk: skip the steps for `cold-c` and the cold disk. Where a
