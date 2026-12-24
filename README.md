@@ -58,14 +58,14 @@ The full steps, with a list of what to prepare, are in [docs/setup.md](docs/setu
 | [Setup](docs/setup.md) | Disk layouts (one or two backup disks), inventory, vault, playbook |
 | [Architecture](docs/architecture.md) | Backups, restore drill, network access, admin UIs, roles |
 | [Alerts](docs/alerts.md) | What is reported where, Healthchecks setup |
-| [Testing](docs/testing.md) | Checks without a VM, the lab, restore scenarios |
+| [Testing](docs/testing.md) | Checks without a VM, role tests with Molecule, the lab, restore scenarios |
 | [RESTORE.md](RESTORE.md) | Steps to restore after a failure, with RTO and RPO |
 | [Restore notes](docs/restore-notes.md) | RTO and RPO formulas, lab log, what is not verified yet |
 | [Decisions](docs/adr/) | Four ADRs with the options that were rejected |
 | [GLOSSARY.md](GLOSSARY.md) | The terms used in the code and the documents |
 
 Real hostnames, addresses and secrets are not in git. The public files are `inventories/example/`
-(placeholders) and `lab/` (test values for throwaway VMs).
+(placeholders), `lab/` and `molecule/` (test values for throwaway VMs and containers).
 
 ## How this was built
 
