@@ -9,7 +9,7 @@
     - name: Build the Ubuntu image with systemd
       community.docker.docker_image_build:
         name: family-cloud-molecule
-        tag: "24.04"
+        tag: "26.04"
         path: "{{ playbook_dir }}"
         rebuild: always
 
@@ -17,7 +17,7 @@
       community.docker.docker_container:
         name: "{{ item.name }}"
         hostname: "{{ item.name }}"
-        image: family-cloud-molecule:24.04
+        image: family-cloud-molecule:26.04
         pull: never
         privileged: true
         cgroupns_mode: private

@@ -2,9 +2,12 @@
 - name: Require a supported OS
   ansible.builtin.assert:
     that:
-      - ansible_facts['os_family'] == 'Debian'
-    fail_msg: "family-cloud targets Debian/Ubuntu. This host is {{ ansible_facts['distribution'] }}."
-  tags: [base]
+      - ansible_facts['distribution'] == 'Ubuntu'
+      - ansible_facts['distribution_version'] == '26.04'
+    fail_msg: >-
+      family-cloud supports Ubuntu 26.04 only. This host runs
+      {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}.
+  tags: [base, always]
 
 - name: Install base packages
   ansible.builtin.apt:

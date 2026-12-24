@@ -11,7 +11,7 @@ listens on the overlay address, the address for people, and starts
 `admin_ui_proxy` installs one socket and one service per entry of `admin_ui_proxy_uis`, so
 the optional AmneziaWG UI uses the same units.
 
-- **No new package.** `systemd-socket-proxyd` comes with systemd on Ubuntu 24.04.
+- **No new package.** `systemd-socket-proxyd` comes with systemd on Ubuntu 26.04.
 - **`FreeBind=yes`.** The socket binds to the overlay address even when the Netbird
   interface is not up yet at boot, so the boot order does not matter.
 - **Hardened service.** `DynamicUser`, `NoNewPrivileges`, a read-only system. No

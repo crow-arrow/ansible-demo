@@ -146,8 +146,9 @@ preliminary until a run on real hosts. The values of your hosts are in
   and is removed with its volume (`docker rm -v`), as in the restore drill.
 - **The date of a restored photo.** Immich reads the date from the file (EXIF). A photo
   without a date in the file gets the date of the upload.
-- **The restic versions.** `restic` of apt (0.16) restores a snapshot and makes a
-  repository. `--overwrite` and `--delete` need 0.17 or later: the restic of Backrest.
+- **The restic versions.** `--overwrite` and `--delete` need restic 0.17 or later. The
+  restic of Backrest and the `restic` of apt (0.18 on Ubuntu 26.04) both have them. P1 uses
+  the restic of Backrest, because the same version wrote the snapshots.
 
 ## What is lost
 
@@ -172,9 +173,10 @@ playbook. These items are lost:
   albums. The lab did these steps with the Immich API.
 - The Immich CLI in step 18 of scenario 1. The lab uploaded with the same API and an
   upload-only API key of the owner, with `curl`.
-- In scenario 4: the Netbird steps, a restore from a snapshot ID in place of `latest`, and
-  the rotation of the secrets other than the `remote-b` key, the rest-server login and
-  the Immich user passwords.
+- In scenario 4: the Netbird steps, and the rotation of the sudo password and of the Beszel,
+  AmneziaWG and Healthchecks secrets.
+- AmneziaWG on Ubuntu 26.04 (kernel 7.0). Its image does not start on the arm64 lab VMs of a
+  Mac with Apple Silicon (`exec format error`).
 - Real disks. The lab uses loop files. A udev rule of the lab gives them a name in
   `/dev/disk/by-id/`, as real disks have.
 
@@ -212,3 +214,14 @@ Preliminary values: the time of the commands, without the time to read and type 
 | 2026-12-21 | 4. The family cloud host is compromised, `cold_only` branch of step 12 | 318 MiB | about 2 min plus scenario 6 | `make deploy-new-disk` 52 s, `cold-c` 1 s, database 18 s | Pass. Lab in the `cold_only` disk layout, a `cold-c` snapshot, then two photos deleted and a second snapshot. New system disk stood in by removing the Immich database (the lab disk images live on the VM, a new VM would lose the cold disk), data disk wiped with the `wipefs` line, `make deploy-new-disk`. In P2 the cold disk stays mounted from step 4 to step 13; `restic diff` shows the two deleted photos, the snapshot before them restores them, sha256 identical. Then scenario 6 with a new cold disk and P6: the drill passes for `cold-c`. Found on the way: with the old database on a new data disk Immich does not start (its folder check misses the `.immich` files), so the new system disk of step 12 is needed. |
 | 2026-12-21 | Admin UIs over the overlay (`make lab-test`) | 318 MiB | - | - | Pass. The second deploy changes nothing. The Backrest admin UI answers on the stand-in overlay address (dummy interface `lab-overlay`, 198.51.100.10); port 9898 is open only on `127.0.0.1` and that address, and closed on the LAN address. The orchestrator run and the restore drill pass with the stand-in interface deleted; after it is back, the UI answers again through the same socket (`FreeBind`). |
 | 2026-12-21 | 5. The backup server is lost, with P8 | 318 MiB | about 2 min plus the new VM | P5 with the new disk 69 s, first `nightly-b` 8 s | Pass. Steps 10 and 11 call the Backrest API on the stand-in overlay address, as P8 opens the admin UI. Scenario steps 3 min with the new VM; the run log shows 7.3 h because the controller slept during the return to the baseline. |
+| 2026-12-24 | Ubuntu 26.04 in place of 24.04 (`make lab-test`) | 318 MiB | - | - | Pass. New VMs with Ubuntu 26.04.1, kernel 7.0, `sudo-rs` 0.2.13 and the Rust coreutils 0.10: the first deploy needs no change in a role, the second changes nothing. Sudo with a password on the backup VM: the `base` role as `admin` over SSH changes nothing, a wrong password is refused. |
+| 2026-12-24 | 1. Some photos are deleted, on Ubuntu 26.04 | 3 photos, 1 album | under 1 min | find and restore 16 s | Pass. Two photos of an album and a photo of a second user that was in the trash at the time of the snapshot, all trash emptied, and one album deleted: the comparison lists exactly these. The restored files are identical, `scp` as `admin` works, the upload-only API key cannot read (HTTP 403) and is refused after its deletion (HTTP 401). The browser steps are done with the API. |
+| 2026-12-24 | 2. The data disk fails, on Ubuntu 26.04 | 390 MiB | about 1 min | `make lab-new-disk DISK=...` 7 s, `cold-c` 2 s, then `remote-b` 1 s, database 16 s | Pass. 7 min with `make lab-test`. |
+| 2026-12-24 | 3. The family cloud host is lost, on Ubuntu 26.04 | 336 MiB | about 4 min, of it 2.5 min deploy | `remote-b` 3 s, database 16 s, orchestrator run 21 s | Pass on the second run, 12.5 min with the new VM and `make lab-test`. The first run passed the scenario steps, then one SSH connection stalled during the return to the baseline: the Mac stopped acknowledging its packets while other connections to the same VM worked. Cause not found. |
+| 2026-12-24 | 4. The family cloud host is compromised, on Ubuntu 26.04 | 426 MiB | about 5 min plus the new VM | deploy 136 s, `remote-b` 2 s, database 17 s | Pass. Two photos deleted before the last `nightly-b`: `restic diff` shows them, P2 from the ID of the snapshot before brings them back. New values for the `remote-b` key, `cold-c`, the rest-server login, the Backrest login and the Immich database: the old key, rest-server login and Backrest API login are refused, the restore drill passes for both repositories. Immich password reset with the API: the old one gets HTTP 401. Run in parts, because the runner of the test was stopped by the SSH rate limit of ufw. |
+| 2026-12-24 | 4. The family cloud host is compromised, `cold_only` branch of step 12, on Ubuntu 26.04 | 318 MiB | about 2 min plus scenario 6 | `make deploy-new-disk` 49 s | Pass. As on 2026-12-21: new system disk stood in by removing the Immich database, restore from the ID of the `cold-c` snapshot before the compromise, sha256 identical, then scenario 6 with a new cold disk and the restore drill. |
+| 2026-12-24 | 5. The backup server is lost, on Ubuntu 26.04 | not measured | about 2 min plus the new VM | P5 with the new disk 75 s, first `nightly-b` 8 s | Pass. 10 min with the new VM and `make lab-test`. |
+| 2026-12-24 | 6. The cold disk fails, on Ubuntu 26.04 | not measured | about 1.5 min | P7 under 1 s, `restic init` 5 s, orchestrator run 15 s | Pass. 7 min with `make lab-test`. |
+| 2026-12-24 | A start of the family cloud host without the data disk, on Ubuntu 26.04 | - | - | - | Pass (`make lab-boot-without-data-disk`), 8 min. |
+| 2026-12-24 | Disk layouts `remote_only` and `cold_only`, on Ubuntu 26.04 | 318 MiB | - | - | Pass. In both the second deploy changes nothing. After each, the lab rebuilt as `full` passes `make lab-test`. |
+| 2026-12-24 | Plain restic, no Ansible, on Ubuntu 26.04 | 318 MiB | - | 2 s for each repository | Pass. restic 0.18.1 of apt restores `remote-b` on the backup server as the user `restic`, and `cold-c` from the cold disk. sha256 of the sample photos identical. |

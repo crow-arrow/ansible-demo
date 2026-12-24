@@ -24,7 +24,7 @@ host cannot delete, and restores from the backups on a schedule to prove that th
 
 ## Try it
 
-The lab deploys the whole system to two throwaway Ubuntu 24.04 VMs. It needs Ansible,
+The lab deploys the whole system to two throwaway Ubuntu 26.04 VMs. It needs Ansible,
 [Multipass](https://canonical.com/multipass) and an SSH key
 ([how to install them](docs/testing.md#1-install-the-tools)), but no accounts and no secrets.
 
@@ -42,8 +42,9 @@ the cold disk, tries to delete snapshots, stops Immich, and restores from both r
 
 ## Use it on your own hosts
 
-You need two Ubuntu Server 24.04 machines, or one if the only backup is a cold disk, at least one
-backup disk, and accounts for Netbird and Healthchecks.
+You need two Ubuntu Server 26.04 machines, or one if the only backup is a cold disk, at least one
+backup disk, and accounts for Netbird and Healthchecks. Ubuntu 26.04 is the only release that is
+supported and tested: the `base` role refuses any other system.
 
 1. Choose a disk layout and copy `inventories/example` to `inventories/prod`.
 2. Fill in the addresses, disks and secrets, then encrypt the vault files.
