@@ -9,7 +9,7 @@ Prepare these items before the first run of the playbook:
 
 1. **Your computer:** Ansible and an SSH key
    ([how to install them](testing.md#1-install-the-tools); Multipass is only for the lab).
-2. **Hosts:** Ubuntu Server 24.04 on the family cloud host and, unless the disk layout is
+2. **Hosts:** Ubuntu Server 26.04 on the family cloud host and, unless the disk layout is
    `cold_only`, on the backup server. On each host:
    - the user from `ansible_user` (`admin` in the example) exists and accepts your SSH key;
    - its sudo password is the `vault_admin_password` of that host. After the first run only this

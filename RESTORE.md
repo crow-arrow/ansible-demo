@@ -61,8 +61,8 @@ Do these steps on the family cloud host.
    "$RESTIC" version
    ```
 
-3. Verify: the version is 0.17.0 or later. Do not use the `restic` of apt (0.16 on Ubuntu
-   24.04). It does not have `--overwrite` and `--delete`.
+3. Verify: the version is 0.17.0 or later. Older versions do not have `--overwrite` and
+   `--delete`.
 4. For `remote-b` (disk layouts `full` and `remote_only`), load the credentials and set the address:
 
    ```bash
@@ -227,7 +227,7 @@ not change `immich_version` before the end of the restore.
 
 ### P4. Connect to a rebuilt host
 
-1. Install Ubuntu Server 24.04. Give the host its old hostname.
+1. Install Ubuntu Server 26.04. Give the host its old hostname.
 2. Prepare it as for the first deploy: a user that accepts your SSH key and can use sudo.
 3. On your computer, remove the old host key:
 
@@ -338,7 +338,7 @@ overlay address, port 9898.
 
 ## 1. Some photos are deleted
 
-Lab run: 2026-12-19, see the [lab log](docs/restore-notes.md#lab-log).
+Lab run: 2026-12-24, see the [lab log](docs/restore-notes.md#lab-log).
 
 1. Ask the family member what is missing: the dates, the albums, and when the photos
    disappeared.
@@ -484,7 +484,7 @@ Lab run: 2026-12-19, see the [lab log](docs/restore-notes.md#lab-log).
 
 ## 2. The data disk fails
 
-Lab run: 2026-12-21, see the [lab log](docs/restore-notes.md#lab-log).
+Lab run: 2026-12-24, see the [lab log](docs/restore-notes.md#lab-log).
 
 1. Stop Backrest, the orchestrator timer and Immich:
 
@@ -553,7 +553,7 @@ Lab run: 2026-12-21, see the [lab log](docs/restore-notes.md#lab-log).
 
 ## 3. The family cloud host is lost
 
-Lab run: 2026-12-21, see the [lab log](docs/restore-notes.md#lab-log).
+Lab run: 2026-12-24, see the [lab log](docs/restore-notes.md#lab-log).
 
 1. If the host is compromised, do [scenario 4](#4-the-family-cloud-host-is-compromised).
 2. Do [P4](#p4-connect-to-a-rebuilt-host) for the family cloud host.
@@ -590,8 +590,8 @@ Lab run: 2026-12-21, see the [lab log](docs/restore-notes.md#lab-log).
 
 ## 4. The family cloud host is compromised
 
-Lab run: 2026-12-19, the data disk change of step 12 on 2026-12-20, the `cold_only`
-branch of steps 11 and 12 on 2026-12-21, see the [lab log](docs/restore-notes.md#lab-log).
+Lab run: 2026-12-24, also the `cold_only` branch of steps 11 and 12, see the
+[lab log](docs/restore-notes.md#lab-log).
 
 1. Disconnect the host from the network. Do not log in to it.
 2. In the Netbird dashboard, delete the peer of the host.
@@ -669,7 +669,7 @@ branch of steps 11 and 12 on 2026-12-21, see the [lab log](docs/restore-notes.md
 
 ## 5. The backup server is lost
 
-Lab run: 2026-12-21, see the [lab log](docs/restore-notes.md#lab-log).
+Lab run: 2026-12-24, see the [lab log](docs/restore-notes.md#lab-log).
 
 1. Attach the cold disk to the family cloud host.
 2. Start an orchestrator run:
@@ -750,7 +750,7 @@ Lab run: 2026-12-21, see the [lab log](docs/restore-notes.md#lab-log).
 
 ## 6. The cold disk fails
 
-Lab run: 2026-12-21, see the [lab log](docs/restore-notes.md#lab-log).
+Lab run: 2026-12-24, see the [lab log](docs/restore-notes.md#lab-log).
 
 1. Attach the new cold disk to the family cloud host.
 2. Find the new disk, make a partition and a file system on it: do
@@ -770,9 +770,7 @@ Lab run: 2026-12-21, see the [lab log](docs/restore-notes.md#lab-log).
    chown -R backup:backup "$disk/restic"
    ```
 
-   Use the password in `vault_restic_password`. The restic of apt is sufficient for
-   `restic init`. The restic of Backrest is necessary only for a restore with `--overwrite`
-   and `--delete`.
+   Use the password in `vault_restic_password`.
 5. Show the ID of the repository:
 
    ```bash

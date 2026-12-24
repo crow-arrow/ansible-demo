@@ -80,8 +80,8 @@ require-layout:
 
 lab-up: require-layout
 	@test -f "$(SSH_PUBKEY)" || { echo "ERROR: $(SSH_PUBKEY) not found. Run: ssh-keygen -t ed25519"; exit 1; }
-	@$(MULTIPASS) info family-cloud >/dev/null 2>&1 || $(MULTIPASS) launch 24.04 --name family-cloud --cpus 2 --memory 4G --disk 25G
-	@$(MULTIPASS) info backup >/dev/null 2>&1 || $(MULTIPASS) launch 24.04 --name backup --cpus 1 --memory 1G --disk 10G
+	@$(MULTIPASS) info family-cloud >/dev/null 2>&1 || $(MULTIPASS) launch 26.04 --name family-cloud --cpus 2 --memory 4G --disk 25G
+	@$(MULTIPASS) info backup >/dev/null 2>&1 || $(MULTIPASS) launch 26.04 --name backup --cpus 1 --memory 1G --disk 10G
 	@key="$$(cat "$(SSH_PUBKEY)")"; \
 	for vm in family-cloud backup; do \
 	  echo "--- $$vm: wait for the first-boot setup, add the SSH key"; \

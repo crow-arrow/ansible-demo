@@ -1,4 +1,4 @@
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 
 ENV container=docker DEBIAN_FRONTEND=noninteractive
 
@@ -12,6 +12,7 @@ RUN apt-get update \
     python3 \
     python3-apt \
     sudo \
+    sudo-rs \
     systemd \
     systemd-sysv \
     tzdata \
