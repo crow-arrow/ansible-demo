@@ -1,0 +1,63 @@
+---
+- name: Verify the backup_server role
+  hosts: all
+  become: true
+
+  tasks:
+    - name: Read the user of the rest-server process
+      ansible.builtin.command: ps -o user= -C rest-server
+      register: verify_process
+      changed_when: false
+
+    - name: Check that the units run and start at boot
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+      register: verify_unit
+      failed_when: verify_unit.status.ActiveState != 'active' or verify_unit.status.UnitFileState != 'enabled'
+      loop:
+        - rest-server.service
+        - backup-server-prune.timer
+        - backup-server-check.timer
+
+    - name: Ask rest-server without a password
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8000/family-cloud/config
+        status_code: [401]
+
+    - name: Create a repository with the password
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8000/family-cloud/?create=true
+        method: POST
+        url_username: family-cloud
+        url_password: molecule-test-password
+        force_basic_auth: true
+        status_code: [200]
+      no_log: true
+
+    - name: Read the secret files
+      ansible.builtin.stat:
+        path: /etc/backup-server/{{ item }}
+      register: verify_files
+      loop: [htpasswd, family-cloud.pass]
+
+    - name: Check the process user and the secret files
+      ansible.builtin.assert:
+        that:
+          - verify_process.stdout | trim == 'restic'
+          - verify_files.results[0].stat.mode == '0640'
+          - verify_files.results[0].stat.pw_name == 'root'
+          - verify_files.results[0].stat.gr_name == 'restic'
+          - verify_files.results[1].stat.mode == '0600'
+          - verify_files.results[1].stat.pw_name == 'restic'
+
+    - name: Refuse to run without client users
+      ansible.builtin.include_tasks: ../shared/tasks/refuse.yml
+      vars:
+        refuse_task: Require at least one client user
+        backup_server_users: []
+
+    - name: Refuse a directory that is not a mount point
+      ansible.builtin.include_tasks: ../shared/tasks/refuse.yml
+      vars:
+        refuse_task: Refuse to store repositories on the root filesystem
+        backup_server_mount: /mnt/not-mounted

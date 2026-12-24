@@ -1,0 +1,20 @@
+---
+# Public test values for a throwaway container. Never reuse them.
+platforms:
+  - name: molecule-backrest
+
+provisioner:
+  inventory:
+    group_vars:
+      all:
+        backrest_users:
+          - name: admin
+            password_bcrypt: JDJ5JDEwJDFjVWUyNTZZOGNGS1hWcVZTSTlqamVHLnhDbHllM0NJdmtXckw5TjRIbHlra0V0aTVqcHQ2
+        backrest_repos:
+          - id: local
+            uri: /srv/restic/local
+            password: molecule-test-repository
+        backrest_plans:
+          - id: etc
+            repo: local
+            paths: [/etc]

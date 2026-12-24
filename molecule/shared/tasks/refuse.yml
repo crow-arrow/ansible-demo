@@ -1,0 +1,16 @@
+---
+- name: Expect the role to refuse
+  block:
+    - name: Run the role with the wrong input
+      ansible.builtin.include_role:
+        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_NAME') }}"
+
+    - name: Report the missing refusal
+      ansible.builtin.fail:
+        msg: "The role accepted an input that '{{ refuse_task }}' must refuse."
+  rescue:
+    - name: Check which task refused
+      ansible.builtin.assert:
+        that:
+          - ansible_failed_task.name == refuse_task
+        fail_msg: "Expected '{{ refuse_task }}' to fail, but '{{ ansible_failed_task.name }}' failed."

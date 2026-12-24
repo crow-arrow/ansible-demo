@@ -1,0 +1,54 @@
+---
+- name: Verify the agent of the beszel role
+  hosts: all
+  become: true
+
+  tasks:
+    - name: Load the role defaults
+      ansible.builtin.include_vars:
+        file: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}/roles/beszel/defaults/main.yml"
+        name: verify_defaults
+
+    - name: Read the version of the agent
+      ansible.builtin.command: beszel-agent --version
+      register: verify_version
+      changed_when: false
+
+    - name: Wait until the agent listens without a hub
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 45876
+        timeout: 60
+
+    - name: Read the listening addresses of the agent
+      ansible.builtin.command: ss -Hlnt sport = :45876
+      register: verify_port
+      changed_when: false
+
+    - name: Read the user of the agent process
+      ansible.builtin.command: ps -o user= -C beszel-agent
+      register: verify_process
+      changed_when: false
+
+    - name: Read the state of the service
+      ansible.builtin.systemd_service:
+        name: beszel-agent
+      register: verify_service
+
+    - name: Read the environment file
+      ansible.builtin.stat:
+        path: /etc/beszel-agent/env
+      register: verify_env
+
+    - name: Check the agent
+      ansible.builtin.assert:
+        that:
+          - verify_defaults.beszel_version in verify_version.stdout
+          - verify_port.stdout_lines | length == 1
+          - verify_port.stdout.split()[3] == '127.0.0.1:45876'
+          - verify_process.stdout | trim == 'beszel'
+          - verify_service.status.ActiveState == 'active'
+          - verify_service.status.NRestarts == '0'
+          - verify_service.status.UnitFileState == 'enabled'
+          - verify_env.stat.mode == '0600'
+          - verify_env.stat.pw_name == 'root'
