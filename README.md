@@ -7,32 +7,28 @@ It runs [Immich](https://immich.app) at home, keeps a copy in another place that
 host cannot delete, and restores from the backups on a schedule to prove that they work.
 
 ```mermaid
-flowchart LR
+flowchart TB
     family["Family phones and laptops"]
 
     subgraph cloud["Family cloud host"]
-        immich["Immich"]
-        diskA[("Data disk A")]
+        immich["Immich, photos on data disk A"]
         backrest["Backrest (restic)"]
         diskC[("Cold disk C<br/>unmounted between runs")]
         drill["Restore drill"]
     end
 
     subgraph backup["Backup server, another place"]
-        rest["rest-server<br/>append-only"]
-        diskB[("Remote backup disk B")]
+        diskB[("Remote backup disk B<br/>append-only rest-server")]
     end
 
-    hc["Healthchecks<br/>alerts a person"]
+    hc["Healthchecks alerts a person"]
 
     family -- "Netbird" --> immich
-    immich --> diskA
-    diskA --> backrest
+    immich --> backrest
     backrest -- "every week" --> diskC
-    backrest -- "every night, over Netbird" --> rest
-    rest <--> diskB
+    backrest -- "every night, Netbird" --> diskB
     diskC -. "test restore" .-> drill
-    rest -. "test restore" .-> drill
+    diskB -. "test restore" .-> drill
     drill -- "result" --> hc
 ```
 
