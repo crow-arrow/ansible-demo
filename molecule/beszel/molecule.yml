@@ -1,0 +1,13 @@
+---
+# Public test values for a throwaway container. Never reuse them.
+platforms:
+  - name: molecule-beszel
+
+provisioner:
+  inventory:
+    group_vars:
+      all:
+        beszel_hub_enabled: false
+        beszel_agent_token: molecule-test-token
+        beszel_agent_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICe8h03W8r7lPud69k6JqLMDvctMKskGyyDt2Kc9J1wm molecule-test
+        beszel_alerts: []

@@ -1,0 +1,9 @@
+---
+- name: Apply the role under test
+  hosts: all
+  become: true
+
+  tasks:
+    - name: Run the role named like the scenario
+      ansible.builtin.include_role:
+        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_NAME') }}"

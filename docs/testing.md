@@ -1,6 +1,7 @@
 # Testing
 
-The checks that need no VM, and the lab: the whole system on two throwaway VMs.
+The checks that need no VM, the role tests in containers, and the lab: the whole system on two
+throwaway VMs.
 
 ## How to test
 
@@ -13,6 +14,17 @@ installs too; `make tools` makes the venv, and the checks make it again when the
 changes. `make hooks` makes
 git run `make check-quick` before each commit (`.githooks/pre-commit`); ansible-lint runs
 in the CI.
+
+`make molecule` tests five roles one at a time with [Molecule](https://docs.ansible.com/projects/molecule/):
+`base`, `docker`, `backup_server`, `backrest` and `beszel` (the agent only). `make molecule ROLE=base`
+tests one. Each role runs in its own throwaway Ubuntu 24.04 container with systemd: Molecule applies it
+with the role defaults, applies it again and fails if anything changed, checks the result on the host
+(`molecule/<role>/verify.yml`), then gives some roles a wrong input and checks that the right task
+refuses it. The CI runs the same on every pull request and once a week, to notice a broken download or
+package early. It needs a running Docker, so it is not part of `make check`. The containers are
+privileged, and the passwords in `molecule/` are public test values.
+
+Molecule tests a role alone. Firewall, disks, backups over the network and restores are tested in the lab.
 
 The lab is two throwaway Ubuntu 24.04 VMs made with [Multipass](https://canonical.com/multipass):
 `family-cloud` and `backup` stand in for the family cloud host and the backup server. It

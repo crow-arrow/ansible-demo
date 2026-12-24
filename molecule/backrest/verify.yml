@@ -1,0 +1,113 @@
+---
+- name: Verify the backrest role
+  hosts: all
+  become: true
+
+  tasks:
+    - name: Read the state of the service
+      ansible.builtin.systemd_service:
+        name: backrest
+      register: verify_service
+
+    - name: Read the user of the Backrest process
+      ansible.builtin.command: ps -o user= -C backrest
+      register: verify_process
+      changed_when: false
+
+    - name: Wait for the port of Backrest
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 9898
+        timeout: 60
+
+    - name: Read the listening addresses of Backrest
+      ansible.builtin.command: ss -Hlnt sport = :9898
+      register: verify_port
+      changed_when: false
+
+    - name: Ask the API without a password
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9898/v1.Backrest/GetConfig
+        method: POST
+        body_format: json
+        body: {}
+        status_code: [401]
+
+    - name: Ask the API with the password
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9898/v1.Backrest/GetConfig
+        method: POST
+        body_format: json
+        body: {}
+        url_username: admin
+        url_password: molecule-test-password
+        force_basic_auth: true
+        status_code: [200]
+      no_log: true
+
+    - name: Read the config until Backrest has set the repository guid
+      ansible.builtin.slurp:
+        src: /var/lib/backrest/config.json
+      register: verify_config
+      until: (verify_config.content | b64decode | from_json).repos[0].guid | default('') is match('^[0-9a-f]{64}$')
+      retries: 30
+      delay: 2
+      no_log: true
+
+    - name: Read the mode of the config
+      ansible.builtin.stat:
+        path: /var/lib/backrest/config.json
+      register: verify_config_file
+
+    - name: Look for the orchestrator units
+      ansible.builtin.find:
+        paths: /etc/systemd/system
+        patterns: backrest-orchestrator.*
+      register: verify_orchestrator
+
+    - name: Check the process, the port, the config and the units
+      ansible.builtin.assert:
+        that:
+          - verify_service.status.ActiveState == 'active'
+          - verify_service.status.UnitFileState == 'enabled'
+          - verify_process.stdout | trim == 'backup'
+          - verify_port.stdout_lines | length == 1
+          - verify_port.stdout.split()[3] == '127.0.0.1:9898'
+          - verify_config_file.stat.mode == '0600'
+          - verify_config_file.stat.pw_name == 'backup'
+          - verify_orchestrator.matched == 0
+
+    - name: Refuse to run without users when auth is on
+      ansible.builtin.include_tasks: ../shared/tasks/refuse.yml
+      vars:
+        refuse_task: Require at least one UI user when auth is on
+        backrest_users: []
+
+    - name: Refuse a cold disk without the repository guid
+      ansible.builtin.include_tasks: ../shared/tasks/refuse.yml
+      vars:
+        refuse_task: Require initialized repositories on cold disks
+        backrest_required_mounts: &cold_mounts [/mnt/backup-c]
+        backrest_fstab_mounts: &cold_fstab
+          - src: UUID=00000000-0000-0000-0000-000000000000
+            path: /mnt/backup-c
+            fstype: ext4
+            opts: noauto
+        backrest_repos:
+          - id: cold
+            uri: /mnt/backup-c/restic
+            password: molecule-test-repository
+            auto_initialize: false
+
+    - name: Refuse a cold disk without the orchestrator
+      ansible.builtin.include_tasks: ../shared/tasks/refuse.yml
+      vars:
+        refuse_task: Require the orchestrator for cold disks
+        backrest_required_mounts: *cold_mounts
+        backrest_fstab_mounts: *cold_fstab
+        backrest_repos:
+          - id: cold
+            uri: /mnt/backup-c/restic
+            password: molecule-test-repository
+            auto_initialize: false
+            guid: "{{ '0' * 64 }}"

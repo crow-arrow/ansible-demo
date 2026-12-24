@@ -15,7 +15,7 @@ LAB_IP := $(or $(call vm_ip,family-cloud),$(LAB_IP))
 LAB_BACKUP_IP := $(or $(call vm_ip,backup),$(LAB_BACKUP_IP))
 export LAB_IP LAB_BACKUP_IP
 
-.PHONY: tools check check-quick lint hooks deploy deploy-new-disk new-disk require-disk lab-up lab-prepare lab-run lab-new-disk lab-test lab-verify lab-scenario-2 lab-scenario-3 lab-scenario-5 lab-scenario-6 lab-boot-without-data-disk lab-layout require-layout lab-rebuild lab-destroy
+.PHONY: tools check check-quick lint molecule hooks deploy deploy-new-disk new-disk require-disk lab-up lab-prepare lab-run lab-new-disk lab-test lab-verify lab-scenario-2 lab-scenario-3 lab-scenario-5 lab-scenario-6 lab-boot-without-data-disk lab-layout require-layout lab-rebuild lab-destroy
 
 tools: $(VENV)/.installed
 
@@ -30,6 +30,10 @@ check: check-quick lint
 lint: $(VENV)/.installed
 	@echo "--- ansible-lint"
 	@ANSIBLE_HOME="$$PWD/.ansible" $(TOOLS)/ansible-lint
+
+molecule: $(VENV)/.installed
+	@PATH="$$PWD/$(TOOLS):$$PATH" ANSIBLE_HOME="$$PWD/.ansible" \
+	  $(TOOLS)/molecule test $(if $(ROLE),-s $(ROLE),--all)
 
 check-quick: $(VENV)/.installed
 	@set -eu; work=$$(mktemp -d "$${TMPDIR:-/tmp}/ansible-demo-check.XXXXXX"); \

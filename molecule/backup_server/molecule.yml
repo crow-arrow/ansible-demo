@@ -1,0 +1,17 @@
+---
+# Public test values for a throwaway container. Never reuse them.
+platforms:
+  - name: molecule-backup-server
+    tmpfs:
+      - /mnt/backup-b
+
+provisioner:
+  inventory:
+    group_vars:
+      all:
+        backup_server_users:
+          - name: family-cloud
+            password_bcrypt: "$$2y$$10$$1cUe256Y8cFKXVqVSI9jjeG.xClye3CIvkWrL9N4HlykkEti5jpt6"
+        backup_server_maintenance_repos:
+          - path: family-cloud
+            password: molecule-test-repository

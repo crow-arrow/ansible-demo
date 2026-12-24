@@ -1,0 +1,12 @@
+---
+# Public test values for a throwaway container. Never reuse them.
+platforms:
+  - name: molecule-base
+
+provisioner:
+  inventory:
+    group_vars:
+      all:
+        base_admin_pubkey: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICe8h03W8r7lPud69k6JqLMDvctMKskGyyDt2Kc9J1wm molecule-test
+        base_admin_password: molecule-test-password
+        base_admin_password_salt: moleculetestsalt

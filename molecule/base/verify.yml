@@ -1,0 +1,97 @@
+---
+- name: Verify the base role
+  hosts: all
+  become: true
+
+  tasks:
+    - name: Load the role defaults
+      ansible.builtin.include_vars:
+        file: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}/roles/base/defaults/main.yml"
+        name: verify_defaults
+
+    - name: Read the effective sshd configuration
+      ansible.builtin.command: sshd -T
+      register: verify_sshd
+      changed_when: false
+
+    - name: Check that SSH takes only the key of the admin
+      ansible.builtin.assert:
+        that:
+          - "'passwordauthentication no' in verify_sshd.stdout_lines"
+          - "'kbdinteractiveauthentication no' in verify_sshd.stdout_lines"
+          - "'pubkeyauthentication yes' in verify_sshd.stdout_lines"
+          - "'permitrootlogin no' in verify_sshd.stdout_lines"
+          - verify_sshd.stdout_lines | select('match', '^allowusers ') | list == ['allowusers admin']
+
+    - name: Read the authorized keys of the admin
+      ansible.builtin.slurp:
+        src: /home/admin/.ssh/authorized_keys
+      register: verify_keys
+
+    - name: Read the groups of the admin
+      ansible.builtin.command: id -nG admin
+      register: verify_groups
+      changed_when: false
+
+    - name: Look for the passwordless sudo file
+      ansible.builtin.stat:
+        path: /etc/sudoers.d/90-admin
+      register: verify_nopasswd
+
+    - name: Check the admin account
+      ansible.builtin.assert:
+        that:
+          - verify_keys.content | b64decode | trim == base_admin_pubkey
+          - "'sudo' in verify_groups.stdout.split()"
+          - not verify_nopasswd.stat.exists
+
+    - name: Try sudo as the admin without a password
+      ansible.builtin.command: runuser -u admin -- sudo -k -n true
+      register: verify_sudo_without
+      changed_when: false
+      failed_when: verify_sudo_without.rc == 0 or 'password is required' not in verify_sudo_without.stderr
+
+    - name: Use sudo as the admin with the password
+      ansible.builtin.command:
+        cmd: runuser -u admin -- sudo -k -S id -u
+        stdin: "{{ base_admin_password }}"
+      register: verify_sudo_with
+      changed_when: false
+      failed_when: verify_sudo_with.stdout != '0'
+      no_log: true
+
+    - name: Check the applied sysctl values
+      ansible.builtin.command: sysctl -n {{ item.key }}
+      register: verify_sysctl
+      changed_when: false
+      failed_when: verify_sysctl.stdout != item.value
+      loop: "{{ verify_defaults.base_sysctl | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+
+    - name: Check that fail2ban runs and starts at boot
+      ansible.builtin.systemd_service:
+        name: fail2ban
+      register: verify_fail2ban
+      failed_when: verify_fail2ban.status.ActiveState != 'active' or verify_fail2ban.status.UnitFileState != 'enabled'
+
+    - name: Check the sshd jail of fail2ban
+      ansible.builtin.command: fail2ban-client status sshd
+      register: verify_jail
+      until: verify_jail.rc == 0
+      retries: 10
+      delay: 1
+      changed_when: false
+
+    - name: Refuse the SSH lockdown without a key
+      ansible.builtin.include_tasks: ../shared/tasks/refuse.yml
+      vars:
+        refuse_task: Require an admin key before SSH lockdown
+        base_admin_pubkey: ""
+        base_admin_pubkey_file: /nonexistent/key.pub
+
+    - name: Refuse the placeholder password
+      ansible.builtin.include_tasks: ../shared/tasks/refuse.yml
+      vars:
+        refuse_task: Require an admin password when sudo asks for one
+        base_admin_password: replace-me-please
