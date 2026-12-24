@@ -15,7 +15,6 @@ RUN apt-get update \
     systemd \
     systemd-sysv \
     tzdata \
-  && rm -rf /var/lib/apt/lists/* \
   && systemctl enable ssh.service
 
 STOPSIGNAL SIGRTMIN+3
