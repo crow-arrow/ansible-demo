@@ -19,7 +19,7 @@ RPO:
 | The backup server is lost | No data loss. Only `cold-c` is a copy until the first `nightly-b`: `I_C + G_C` |
 | The cold disk fails | No data loss. Only `remote-b` is a copy until the next orchestrator run |
 
-The table is for the `full` disk layout ([README](../README.md#disk-layouts)). In the
+The table is for the `full` disk layout ([setup.md](setup.md#disk-layouts)). In the
 smaller disk layouts:
 
 - `remote_only`: the same RPO. When the backup server is lost, no copy is left until the
@@ -49,9 +49,9 @@ preliminary until a run on real hosts. The values of your hosts are in
 | Symbol | Meaning | Lab value | Source |
 |---|---|---|---|
 | `I_B` | Interval of `nightly-b` | 24 h | `backrest_plans` |
-| `G_B` | Grace of `nightly-b` in Healthchecks | 2 h | [README](../README.md#healthchecks-setup-manual) |
+| `G_B` | Grace of `nightly-b` in Healthchecks | 2 h | [alerts.md](alerts.md#healthchecks-setup-manual) |
 | `I_C` | Interval of `weekly-c` | 7 days | `backrest_orchestrator_on_calendar` |
-| `G_C` | Grace of `weekly-c` in Healthchecks | 4 h | [README](../README.md#healthchecks-setup-manual) |
+| `G_C` | Grace of `weekly-c` in Healthchecks | 4 h | [alerts.md](alerts.md#healthchecks-setup-manual) |
 | `V` | Size of the data disk contents | 560 MiB | `du -sh /mnt/data` |
 | `v` | Size of the deleted photos | not measured | |
 | `dV` | Data changed since the latest `cold-c` snapshot: up to one week of uploads | not measured | |

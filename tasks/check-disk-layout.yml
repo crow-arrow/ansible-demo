@@ -8,11 +8,11 @@
       {%- set problems = [] -%}
       {%- if layout not in layouts -%}
       {%-   set _ = problems.append('family_cloud_disk_layout is "' ~ layout ~ '". Set it to one of: '
-              ~ layouts | join(', ') ~ '. See "Disk layouts" in README.md.') -%}
+              ~ layouts | join(', ') ~ '. See "Disk layouts" in docs/setup.md.') -%}
       {%- elif repos | length == 0 -%}
       {%-   set _ = problems.append('backrest_repos is empty. A data disk alone is not a supported disk layout:'
               ~ ' the project needs at least one backup disk, the remote backup disk on the backup server,'
-              ~ ' a cold disk, or both. See "Disk layouts" in README.md.') -%}
+              ~ ' a cold disk, or both. See "Disk layouts" in docs/setup.md.') -%}
       {%- else -%}
       {%-   set remote = [] -%}
       {%-   set cold = [] -%}

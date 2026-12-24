@@ -9,7 +9,7 @@
       ansible.builtin.assert:
         that:
           - ansible_host | length > 0
-        fail_msg: "The address of {{ inventory_hostname }} is empty. Run 'make lab-test', or export LAB_IP and LAB_BACKUP_IP, see README.md."
+        fail_msg: "The address of {{ inventory_hostname }} is empty. Run 'make lab-test', or export LAB_IP and LAB_BACKUP_IP, see docs/testing.md."
 
     - name: Read the effective sshd settings
       ansible.builtin.command: sshd -T
