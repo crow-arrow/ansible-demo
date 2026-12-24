@@ -1,0 +1,43 @@
+---
+- name: Create the test container
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+
+  tasks:
+    - name: Build the Ubuntu image with systemd
+      community.docker.docker_image_build:
+        name: family-cloud-molecule
+        tag: "24.04"
+        path: "{{ playbook_dir }}"
+        rebuild: always
+
+    - name: Start the container
+      community.docker.docker_container:
+        name: "{{ item.name }}"
+        hostname: "{{ item.name }}"
+        image: family-cloud-molecule:24.04
+        pull: never
+        privileged: true
+        cgroupns_mode: private
+        tmpfs: "{{ ['/run', '/run/lock', '/tmp'] + item.tmpfs | default([]) }}"
+        volumes: "{{ item.volumes | default([]) }}"
+        state: started
+      loop: "{{ molecule_yml.platforms }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Wait until systemd has started
+      community.docker.docker_container_exec:
+        container: "{{ item.name }}"
+        argv: [systemctl, is-system-running]
+      register: create_systemd
+      until: create_systemd.stdout | default('') in ['running', 'degraded']
+      retries: 30
+      delay: 1
+      changed_when: false
+      failed_when: create_systemd.stdout | default('') not in ['running', 'degraded']
+      loop: "{{ molecule_yml.platforms }}"
+      loop_control:
+        label: "{{ item.name }}"

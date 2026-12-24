@@ -1,0 +1,33 @@
+---
+- name: Verify the docker role
+  hosts: all
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Collect the service states
+      ansible.builtin.service_facts:
+
+    - name: Read the log driver of the daemon
+      ansible.builtin.command: docker info --format {% raw %}{{.LoggingDriver}}{% endraw %}
+      register: verify_log_driver
+      changed_when: false
+
+    - name: Ask the Compose plugin for its version
+      ansible.builtin.command: docker compose version --short
+      register: verify_compose
+      changed_when: false
+
+    - name: Read the docker group
+      ansible.builtin.getent:
+        database: group
+        key: docker
+
+    - name: Check the result of the role
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['services']['docker.service']['state'] == 'running'
+          - ansible_facts['services']['docker.service']['status'] == 'enabled'
+          - verify_log_driver.stdout == 'local'
+          - verify_compose.stdout is match('^v?[0-9]+\.')
+          - ansible_facts['getent_group']['docker'][2] | length == 0

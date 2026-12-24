@@ -1,0 +1,6 @@
+---
+platforms:
+  - name: molecule-docker
+    volumes:
+      - /var/lib/docker
+      - /var/lib/containerd
