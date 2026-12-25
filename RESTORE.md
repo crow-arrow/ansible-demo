@@ -46,7 +46,8 @@ The scenarios use these procedures.
 
 ### P1. Open a repository
 
-Do these steps on the family cloud host.
+Do these steps on the family cloud host. For `remote-b`, do step 4 and skip step 5. For `cold-c`,
+do step 5 and skip step 4.
 
 1. If you are not root, get a root shell:
 
@@ -166,7 +167,9 @@ Do these steps on the family cloud host.
 
 5. Delete the live database:
 
-   CAUTION: This deletes all changes since the dump. Do this step only after step 3.
+   CAUTION: Do this step only after step 3. It deletes all changes since the dump. It also
+   deletes `14.bak`, the old database of an
+   [upgrade](docs/upgrading.md#to-v200-postgresql-14-to-19).
 
    ```bash
    rm -rf -- /var/lib/immich/postgres
@@ -244,30 +247,30 @@ not change `immich_version` before the end of the restore.
 
 ### P5. Run the playbook on both hosts
 
-1. Run the playbook on both hosts, with a fresh fact cache:
+1. Run the playbook on both hosts. Select one of the two commands:
+    - (a) If no disk is new, or only the cold disk is new:
 
-   ```bash
-   make deploy
-   ```
+      ```bash
+      make deploy
+      ```
 
-   It runs `ansible-playbook family-cloud.yml --ask-vault-pass --flush-cache`.
+      It runs `ansible-playbook family-cloud.yml --ask-vault-pass --flush-cache`.
+    - (b) If the data disk or the remote backup disk is new. This command first makes a
+      partition and a file system on this disk:
 
-   For a new data disk or a new remote backup disk, run this in its place. It makes a
-   partition and a file system on this disk first:
+      ```bash
+      make deploy-new-disk DISK=/dev/disk/by-id/<disk-id>
+      ```
 
-   ```bash
-   make deploy-new-disk DISK=/dev/disk/by-id/<disk-id>
-   ```
-
-   If this run fails after it made the file system, run `make deploy`. If it fails between
+   If (b) fails after it made the file system, run `make deploy`. If it fails between
    the partition and the file system, make the disk empty with
    `sudo wipefs -a /dev/disk/by-id/<disk-id>` and run it again.
 
    CAUTION: Do not use `--limit`. The playbook reads the overlay address of the other
    host. With `--limit`, it can use an old address from the fact cache.
 2. Verify: the recap shows `failed=0` for both hosts.
-3. If the overlay address of the family cloud host changed, and the phones use the
-   address, set the new address in the Immich app on each phone.
+3. If the phones use the overlay address of the family cloud host, check if it changed. If it
+   changed, set the new address in the Immich app on each phone.
 
 ### P6. Back to normal
 
@@ -372,7 +375,7 @@ overlay address, port 9898.
    in the trash at the time of the snapshot.
 8. Verify: the lists show what the family member misses. If they do not, go to step 6 and
    select an older snapshot.
-9. In `deleted-photos.tsv` in the directory that the script shows, delete the lines of the
+9. Open `deleted-photos.tsv` in the directory that the script shows. Delete the lines of the
    photos that the family member does not want back:
 
    ```bash
@@ -394,7 +397,7 @@ overlay address, port 9898.
 12. Upload the photos of each directory to the account of its owner. The admin cannot
     upload to the account of another user in the web UI. Do one of these:
     - Give the directory to the owner. The owner uploads the photos in the Immich web UI.
-    - Ask the owner to make an API key with only the permission `asset.upload`, in the
+    - Ask the owner to make an API key with only the permission `asset.upload`. This is in the
       Immich web UI under Account Settings, API Keys. On your computer, upload with the
       Immich CLI:
 
@@ -518,7 +521,8 @@ overlay address, port 9898.
 
 2. In the Netbird dashboard, delete the peer of the host.
 3. Revoke the setup key in the Netbird dashboard.
-4. Make new values for these secrets. Put them into the vault:
+4. Make new values for these secrets. Put them into the vault. If you do not use a part, for
+   example AmneziaWG or email alerts, skip its secrets:
    - `vault_admin_password`
    - `vault_restic_remote_password`
    - `vault_restic_password`
@@ -727,7 +731,8 @@ Do this once a year. Use a clean computer. Join it to the overlay as a device of
 
 Keep these items outside the family cloud host, the backup server and your computer:
 
-1. The code: this repository on GitHub.
+1. The code: this repository on GitHub, and the release that your hosts run
+   (`git describe --tags --match 'v*'`).
 2. The inventory, as one of:
    - a new private repository with the inventory and the encrypted vault. Do not fork
      this repository: a fork of a public repository is public;
@@ -744,14 +749,15 @@ Keep these items outside the family cloud host, the backup server and your compu
 
 Then:
 
-1. In the Immich app on each phone, use the Netbird DNS name of the family cloud host,
-   not its overlay address.
+1. In the Immich app on each phone, set the Netbird DNS name of the family cloud host. Do not
+   use its overlay address.
 2. In Healthchecks, set the schedule of `full-restore`: every 365 days, grace 30 days.
 
 ## Plain restic, no Ansible
 
 Use these steps when Ansible or the family cloud host does not work. You need restic
-0.16.0 or later and the items in your password manager.
+0.16.0 or later and the items in your password manager. For
+`remote-b`, do step 2 and skip step 3. For `cold-c`, do step 3 and skip step 2.
 
 1. Open a shell. Make a private directory:
 
@@ -788,9 +794,9 @@ Use these steps when Ansible or the family cloud host does not work. You need re
 
    Restore into `"$work/restore"`. Copy the files out before you leave the shell.
 
-3. For `cold-c`, attach the cold disk to a Linux computer and mount it. A cold disk
-   prepared before [P7](#p7-prepare-a-new-cold-disk) had a partition has its file
-   system on the whole disk: mount `/dev/disk/by-id/<disk-id>` without `-part1`.
+3. For `cold-c`, attach the cold disk to a Linux computer and mount it. If
+   `ls /dev/disk/by-id/` shows no `<disk-id>-part1`, the file system is on the whole disk:
+   mount `/dev/disk/by-id/<disk-id>`.
 
    ```bash
    sudo mount /dev/disk/by-id/<disk-id>-part1 "$disk"

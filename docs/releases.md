@@ -1,5 +1,8 @@
 # Releases
 
+This document is for people who change this repository. To update your own hosts to a new release, see
+[upgrading.md](upgrading.md).
+
 [release-please](https://github.com/googleapis/release-please) reads the commits on `main` and
 keeps one pull request open with the next version and its part of `CHANGELOG.md`. The merge of
 that pull request makes the tag and the GitHub release.
@@ -26,13 +29,18 @@ A change is breaking when the owner of a host has to do something by hand beside
 playbook, for example upgrade a database or rename a variable. Its version is the next x.0.0.
 
 1. Put `!` before the colon of the title: `deps(immich)!: update Immich to v4`.
-2. In the squash dialog write what to do into the body of the commit. The changelog shows it:
+2. Write the steps, and the way back, into a new part "To vX.0.0" of [upgrading.md](upgrading.md),
+   in the same pull request. First, say who needs the steps and how to check it.
+3. In the squash dialog write a summary with a link to that part into the body of the commit. The
+   changelog and the release show it:
 
    ```text
-   BREAKING CHANGE: PostgreSQL 14 needs one run with the upgrade image, see docs/setup.md.
+   BREAKING CHANGE: Immich 4 comes with PostgreSQL 19. A PostgreSQL 14 database needs an upgrade, see [To v2.0.0](https://github.com/crow-arrow/family-cloud-ansible/blob/main/docs/upgrading.md#to-v200-postgresql-14-to-19).
    ```
 
 ## Settings on GitHub
+
+Make these settings once for each repository, for example for a fork with its own releases:
 
 - A GitHub App with write access to contents, issues and pull requests, installed only on this
   repository. Its client ID is the variable `RELEASE_APP_CLIENT_ID`, its private key the

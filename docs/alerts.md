@@ -37,20 +37,21 @@ them to get each alert once. Integrations marked for new checks are attached to 
 monitored jobs below as they appear (Healthchecks calls a monitored job a check).
 
 Each monitored job appears on its first ping, with a period of one day. Set its schedule
-in the Healthchecks UI: until then a dead host is noticed a day late. Use the time zone of
+in the Healthchecks UI: until then a dead host is noticed a day late. Only the jobs of your
+[disk layout](setup.md#disk-layouts) appear. Use the time zone of
 `base_timezone`. Grace is how long a monitored job may run after its start ping, or be
 late, before the alert.
 
-| Monitored job | Schedule | Grace | Sent by |
-|---|---|---|---|
-| `heartbeat-<host>`, one per host | Simple: every 5 minutes | 10 minutes | `notify-check.timer` |
-| `immich`, `beszel` | Simple: every 5 minutes | 10 minutes | `notify-check.timer` |
-| `nightly-b` | Cron: `30 2 * * *` | 2 hours | Backrest plan hooks |
-| `weekly-c` | Cron: `30 4 * * 6` | 4 hours | the orchestrator run, `backrest-orchestrator.timer` |
-| `backup-server-prune` | Cron: `0 13 * * 0` | 2 hours | timer on the backup server |
-| `backup-server-check` | Simple: every 35 days | 1 day | timer on the backup server, first Sunday of the month |
-| `restore-drill` | Simple: every 28 days | 1 day | the restore drill, after every fourth orchestrator run |
-| `full-restore` | Simple: every 365 days | 30 days | the admin, at the end of a [full restore](../RESTORE.md#full-restore) |
+| Monitored job | Disk layouts | Schedule | Grace | Sent by |
+|---|---|---|---|---|
+| `heartbeat-<host>`, one per host | all | Simple: every 5 minutes | 10 minutes | `notify-check.timer` |
+| `immich`, `beszel` | all | Simple: every 5 minutes | 10 minutes | `notify-check.timer` |
+| `nightly-b` | `full`, `remote_only` | Cron: `30 2 * * *` | 2 hours | Backrest plan hooks |
+| `weekly-c` | `full`, `cold_only` | Cron: `30 4 * * 6` | 4 hours | the orchestrator run, `backrest-orchestrator.timer` |
+| `backup-server-prune` | `full`, `remote_only` | Cron: `0 13 * * 0` | 2 hours | timer on the backup server |
+| `backup-server-check` | `full`, `remote_only` | Simple: every 35 days | 1 day | timer on the backup server, first Sunday of the month |
+| `restore-drill` | all | Simple: every 28 days | 1 day | the restore drill, after every fourth orchestrator run; in `remote_only` from its own timer |
+| `full-restore` | all | Simple: every 365 days | 30 days | the admin, at the end of a [full restore](../RESTORE.md#full-restore) |
 
 The success report of `restore-drill` holds the restore rate of each repository in GB/h. A
 rate that falls from drill to drill can be an early sign of a failing disk or a slow network;

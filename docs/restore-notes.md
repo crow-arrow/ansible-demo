@@ -182,7 +182,8 @@ playbook. These items are lost:
 - The history of the hub: the metrics of both hosts.
 - The log of Backrest: the history of the plan runs. The snapshots stay.
 - The peer of the host in Netbird and maybe its overlay address.
-- The machine learning model cache of Immich. Immich downloads it again.
+- The machine learning models of Immich and its cache in `/var/lib/immich/cache`. Immich
+  downloads them again.
 - The live database, when the family cloud host is lost: the dump replaces it.
 
 ## Not verified in the lab yet
@@ -190,6 +191,7 @@ playbook. These items are lost:
 - The Immich app itself. The lab checks only the answer of the server.
 - The name of the thumbnail job in the Immich admin UI. The lab started the job with the API.
 - The Netbird steps: the lab has no overlay.
+- Immich 3 on the old database after the way back from PostgreSQL 19.
 - P8 from a device of the admin over Netbird. The lab opens the Backrest admin UI on a
   stand-in overlay address on the family cloud host itself, and does not try the SSH
   tunnel.
@@ -266,6 +268,7 @@ Preliminary values: the time of the commands, without the time to read and type 
 | 2026-12-25 | Empty snapshots with chosen times on `remote-b` (`make lab-retention-attack`) | 318 MiB | - | - | Pass after a fix. 12 snapshots, one for each of the next 12 months, added with the append-only login of the family cloud host: with 7 daily / 4 weekly / 12 monthly the prune deleted the only real snapshot, 320 MB became 1.1 MB. With `--keep-within 90d` the real snapshots stay. Not tested: real snapshots older than 90 days. |
 | 2026-12-25 | A photo that Backrest cannot read (`make lab-partial-cold-backup`) | 318 MiB | - | - | Pass after a fix. `nightly-b` reported a failure, `weekly-c` a success, although its snapshot missed the photo. The orchestrator run now reads the status of the backup and reports the failure; the next complete run reports a success. The read error is a missing permission, not a bad disk. |
 | 2026-12-25 | 4. The family cloud host is compromised, with the prune job stopped in step 1 | 318 MiB | about 6 min with the new VM | deploy 164 s, `remote-b` 3 s, database 27 s | Pass (`make lab-scenario-4`), 23 min with new VMs at the end. Drill: `cold-c` 347.4 GB/h, `remote-b` 295.6 GB/h. Not run: the deletion of later snapshots in step 10, for a snapshot older than 90 days. |
-| 2026-12-25 | Immich 3.4.2 with PostgreSQL 14 to Immich 4.0.1 with PostgreSQL 19 ([setup.md](setup.md#upgrade-a-postgresql-14-database-of-immich)) | - | - | the run with the upgrade image 45 s | Pass. All photos are there, the next run changes to the normal image. Both repositories: a dump of PostgreSQL 14 loads into PostgreSQL 19. On a copy of the database: the normal image stops at the old database and leaves it as it is, and PostgreSQL 14 starts again from `14.bak`. Not tested: Immich 3 on the old database after the way back, the smart search (machine learning is off in the lab). |
+| 2026-12-25 | Immich 3.4.2 with PostgreSQL 14 to Immich 4.0.1 with PostgreSQL 19 ([upgrading.md](upgrading.md#to-v200-postgresql-14-to-19)) | - | - | the run with the upgrade image 45 s | Pass. All photos are there, the next run changes to the normal image. Both repositories: a dump of PostgreSQL 14 loads into PostgreSQL 19. On a copy of the database: the normal image stops at the old database and leaves it as it is, and PostgreSQL 14 starts again from `14.bak`. Not tested: Immich 3 on the old database after the way back, the smart search (machine learning is off in the lab). |
 | 2026-12-25 | 1. Some photos are deleted, with Immich 4.0.1 and PostgreSQL 19 | - | - | find and restore 16 s | Pass (`make lab-scenario-1`). Drill: `cold-c` 548.5 GB/h, `remote-b` 334.3 GB/h. 6.5 min with `make lab-test`. |
 | 2026-12-25 | 2. The data disk fails, with Immich 4.0.1 and PostgreSQL 19 | 390 MiB | about 1 min | new disk 9 s, `cold-c` 1 s, then `remote-b` 1 s, database 23 s | Pass (`make lab-scenario-2`). Drill: `cold-c` 584.6 GB/h, `remote-b` 327.3 GB/h. 7 min with `make lab-test`. |
+| 2026-12-26 | New installation with two new, empty disks ([setup.md](setup.md#two-new-disks)) | not measured | - | data disk 6 s, then the full playbook with the remote backup disk 145 s | Pass. New VMs, disks A and B made empty with `wipefs`. Without the format flag, and with the flag for disk A only, the run stops in pre-flight on the empty disk and changes nothing. With the two steps of setup.md both disks have a partition and ext4 and are mounted by UUID. Then `make lab-test` passes: the second deploy changes nothing, the restore drill passes for `remote-b` and `cold-c`. |

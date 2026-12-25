@@ -101,7 +101,7 @@ Multipass is a normal Windows app that WSL can call.
    networkingMode=mirrored
    ```
 
-   On Windows 10 WSL may not reach the VM. Use a small cloud VM instead (see "Any other VM" below).
+   On Windows 10 WSL may not reach the VM. Use a small cloud VM instead ([Any other VM](#any-other-vm)).
 4. Open the Ubuntu app and run everything else there:
 
    ```bash
@@ -125,7 +125,8 @@ ssh-keygen -t ed25519
 
 ### 2. Run the test
 
-From here the commands are the same on every system.
+From here the commands are the same on every system. Run them in this order. If you do
+not use Multipass, see [Any other VM](#any-other-vm) first.
 
 ```bash
 git clone https://github.com/crow-arrow/family-cloud-ansible.git && cd family-cloud-ansible
@@ -154,6 +155,9 @@ What to expect:
 - `make lab-test` prints `OK: the second deploy changed nothing`, then an `OK:` line per
   scenario step, `DONE: all lab checks passed` and `OK: restore drill passed for remote-b,
   cold-c`. It takes a few minutes: the alerts come after the agent has been down a minute.
+
+The test is complete. These runs are optional, and each one tests a different part:
+
 - `make lab-verify` runs only the scenarios and the restore drill again, without the
   second deploy.
 - `make lab-scenario-1` to `make lab-scenario-6` run a restore scenario of
@@ -173,7 +177,6 @@ What to expect:
   checks that it comes up, Immich does not run, nothing lands in the empty mountpoint on
   the system disk and the `immich` check alerts. Then it puts the disk back, reboots,
   checks that Immich answers again and ends with `make lab-test`. About 10 minutes.
-
 - `make lab-retention-attack` adds empty snapshots with chosen times to `remote-b`, as a
   compromised family cloud host could, runs the weekly prune and checks that the real
   snapshots are still there. Then it puts the repository back. Under a minute.
@@ -194,7 +197,8 @@ and their host keys, then runs `make lab-up`.
 
 ### Any other VM
 
-Multipass is only a convenient way to get VMs. Any two Ubuntu 26.04 machines that can reach
+Do these steps only if you do not use Multipass. They replace `make lab-up`, `make lab-run` and
+`make lab-test`. Any two Ubuntu 26.04 machines that can reach
 each other work (the first with 4 GB RAM for Immich): cloud servers for an hour, UTM,
 VirtualBox or Hyper-V. Each needs a user
 `ubuntu` that accepts your SSH key and has passwordless sudo. Then:
