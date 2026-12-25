@@ -51,13 +51,15 @@ supported and tested: the `base` role refuses any other system.
 2. Fill in the addresses, disks and secrets, then encrypt the vault files.
 3. Run `make deploy`, or `make deploy-new-disk` for a new, empty disk.
 
-The full steps, with a list of what to prepare, are in [docs/setup.md](docs/setup.md).
+The full steps, with a list of what to prepare, are in [docs/setup.md](docs/setup.md). To update
+hosts that already run, see [docs/upgrading.md](docs/upgrading.md).
 
 ## Documentation
 
 | Document | What is in it |
 |---|---|
 | [Setup](docs/setup.md) | Disk layouts (one or two backup disks), inventory, vault, playbook |
+| [Upgrading](docs/upgrading.md) | Bring running hosts to a new release, steps by hand for each breaking release |
 | [Architecture](docs/architecture.md) | Backups, restore drill, network access, admin UIs, roles |
 | [Alerts](docs/alerts.md) | What is reported where, Healthchecks setup |
 | [Testing](docs/testing.md) | Checks without a VM, role tests with Molecule, the lab, restore scenarios |

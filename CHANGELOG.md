@@ -5,7 +5,7 @@
 
 ### ⚠ BREAKING CHANGES
 
-* **immich:** Immich 4 comes with PostgreSQL 19. A host with a PostgreSQL 14 database needs one run with the upgrade image, see "Upgrade a PostgreSQL 14 database of Immich" in docs/setup.md. The way back is there too.
+* **immich:** Immich 4 comes with PostgreSQL 19. A host with a PostgreSQL 14 database needs one run with the upgrade image, see [To v2.0.0](docs/upgrading.md#to-v200-postgresql-14-to-19). The way back is there too.
 
 ### Updated services
 
