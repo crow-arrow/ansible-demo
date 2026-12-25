@@ -1,5 +1,5 @@
 {
-  "version": 6,
+  "version": 7,
   "instance": {{ backrest_instance | to_json }},
   "repos": [
 {% for repo in backrest_repos %}
@@ -7,7 +7,7 @@
       "id": {{ repo.id | to_json }},
       "uri": {{ repo.uri | to_json }},
       "guid": {{ repo.guid | default('') | to_json }},
-      "password": {{ repo.password | default('') | to_json }},
+      "password": {{ repo.password | default('') | replace('${', '$${') | to_json }},
       "env": {{ repo.env | default([]) | to_json }},
       "flags": {{ repo.flags | default([]) | to_json }},
       "autoInitialize": {{ repo.auto_initialize | default(true) | to_json }},

@@ -263,7 +263,7 @@ wait_for_api
 mount_required
 
 log "backup"
-backup_since_ms=$(date +%s%3N)
+backup_since_ms=$(date +%s)000
 api Backup "{\"value\":\"${PLAN}\"}" >/dev/null
 wait_plan_idle
 check_backup "$backup_since_ms"
