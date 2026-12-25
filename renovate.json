@@ -71,11 +71,14 @@
   ],
   "packageRules": [
     {
-      "description": "One pull request for the small updates of the development tools and the CI",
+      "description": "One pull request for the small updates of the development tools and the CI, a new Python version comes on its own",
       "groupName": "development tools",
       "matchManagers": [
         "pip_requirements",
         "github-actions"
+      ],
+      "matchDepNames": [
+        "!python"
       ],
       "matchUpdateTypes": [
         "minor",
