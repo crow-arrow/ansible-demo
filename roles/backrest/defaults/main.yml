@@ -10,8 +10,8 @@ backrest_arch_map:
   x86_64: x86_64
   aarch64: arm64
 backrest_checksums:
-  x86_64: "sha256:acc7835a9c55b3d254f0fa285cacbe87ac912cb7e069d0211924838020e6921c"
-  aarch64: "sha256:b53718cd6e042e7d99538cb652968ab966a5c53fabd556785648ceb13320a320"
+  x86_64: "sha256:acc7835a9c55b3d254f0fa285cacbe87ac912cb7e069d0211924838020e6921c" # garethgeorge/backrest v1.14.1
+  aarch64: "sha256:b53718cd6e042e7d99538cb652968ab966a5c53fabd556785648ceb13320a320" # garethgeorge/backrest v1.14.1
 
 backrest_bin: /usr/local/bin/backrest
 backrest_lib: /usr/local/lib/backrest
