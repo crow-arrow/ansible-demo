@@ -50,9 +50,13 @@ backup_server_maintenance_repos: []
 # systemd OnCalendar: forget --prune weekly, check monthly (first Sunday).
 backup_server_prune_schedule: "Sun *-*-* 13:00:00"
 backup_server_check_schedule: "Sun *-*-01..07 15:00:00"
-backup_server_forget_daily: 7
-backup_server_forget_weekly: 4
-backup_server_forget_monthly: 12
+# A client chooses the time of its snapshots. Rules that keep one snapshot per
+# day, week or month let a compromised client push the real ones out with empty
+# snapshots, so every snapshot of this last period is kept (restic duration:
+# 1y5m7d2h). It is also the time to notice a compromise.
+backup_server_forget_within: 90d
+# Older snapshots: the last one of each month, for this period.
+backup_server_forget_within_monthly: 1y
 # Share of pack files whose content the monthly check reads.
 backup_server_check_subset: "5%"
 

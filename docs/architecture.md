@@ -19,7 +19,10 @@ family cloud host                              backup server
 
 - **nightly-b** runs on Backrest's own schedule. The client keeps every snapshot
   (`keep_all`): it cannot delete on an append-only server. Retention runs on the backup
-  server, 7 daily / 4 weekly / 12 monthly.
+  server: every snapshot of the last 90 days, then the last one of each month for a year.
+  A count such as "7 daily" would not be safe there: the client chooses the time of its
+  snapshots, so a compromised host could push the real ones out with empty ones. A
+  compromise that nobody notices for 90 days can still cost the older snapshots.
 - **weekly-c** goes to the cold disk, which stays unmounted except during an orchestrator
   run and a restore drill it hands the disk off to. The disk is in fstab with `noauto`;
   its empty mountpoint is immutable (`chattr +i`), so a missing disk makes the backup fail
@@ -38,9 +41,9 @@ still mounted, when the restore drill is due, that is when no pass has happened 
 drill interval of 27 days (`restore_drill_interval_days`): every fourth Saturday. The
 drill restores the snapshot the orchestrator run has just written and unmounts the disk at
 the end; when no drill is due, the orchestrator run unmounts it itself. A failed drill is
-not a pass, so it runs again the next Saturday. A failed orchestrator run starts no drill:
-the drill then waits a week longer, and Healthchecks marks `restore-drill` down after 29
-days with no fail ping of its own; the `weekly-c` alert comes first and tells why. If the
+not a pass, so it runs again the next Saturday. A failed orchestrator run, also one whose
+backup skipped files, starts no drill: the drill then waits a week longer, and Healthchecks
+marks `restore-drill` down after 29 days with no fail ping of its own; the `weekly-c` alert comes first and tells why. If the
 handoff command itself fails, the orchestrator run unmounts the disk and reports itself
 as failed. The orchestrator timer does not make up a run missed while the host was off:
 the cold disk is attached only on Saturdays, so a late run would fail; Healthchecks
@@ -81,9 +84,9 @@ restore-drill`. The repository credentials it needs stay on the family cloud hos
 `/etc/restore-drill`, root only, as they already are in Backrest's config.
 
 For each repository (the cold disk is mounted for its turn): a repository check
-(`restic check`), read 5% of the data, restore 20 random files of the latest snapshot and
+(`restic check`), read 5% of the data, restore 1 GB of random files of the latest snapshot and
 compare them with the originals, then load the newest Immich dump into a throwaway
-postgres and count the photos. The lab reads 100% of the data and restores 5 random files.
+postgres and count the photos. The lab reads 100% of the data and restores 100 MB.
 
 ## Netbird access policy
 

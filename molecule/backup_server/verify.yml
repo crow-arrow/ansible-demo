@@ -50,6 +50,44 @@
           - verify_files.results[1].stat.mode == '0600'
           - verify_files.results[1].stat.pw_name == 'restic'
 
+    - name: Make a real snapshot, then empty ones with later times as a compromised client could
+      ansible.builtin.shell: |
+        set -euo pipefail
+        export RESTIC_REPOSITORY=/mnt/backup-b/restic/family-cloud
+        export RESTIC_PASSWORD_FILE=/etc/backup-server/family-cloud.pass
+        restic --no-cache --quiet init
+        restic --no-cache --quiet backup /etc/hostname --tag real
+        for month in $(seq 1 12); do
+          restic --no-cache --quiet backup /etc/hostname --exclude /etc/hostname --tag attack \
+            --time "$(date -d "$(date +%Y-%m-15) +$month month" '+%F %T')"
+        done
+        restic --no-cache --quiet backup /etc/hostname --exclude /etc/hostname --tag attack
+      args:
+        executable: /bin/bash
+      become: true
+      become_user: restic
+      changed_when: true
+
+    - name: Run the prune job
+      ansible.builtin.systemd_service:
+        name: backup-server-maintenance@prune.service
+        state: started
+      changed_when: true
+
+    - name: List the real snapshots that are left
+      ansible.builtin.command: >-
+        restic --no-cache -r /mnt/backup-b/restic/family-cloud
+        --password-file /etc/backup-server/family-cloud.pass snapshots --tag real --json
+      become: true
+      become_user: restic
+      register: verify_real_snapshots
+      changed_when: false
+
+    - name: Check that the prune job kept the real snapshot
+      ansible.builtin.assert:
+        that:
+          - verify_real_snapshots.stdout | from_json | length == 1
+
     - name: Refuse to run without client users
       ansible.builtin.include_tasks: ../shared/tasks/refuse.yml
       vars:

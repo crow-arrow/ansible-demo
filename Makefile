@@ -15,7 +15,7 @@ LAB_IP := $(or $(call vm_ip,family-cloud),$(LAB_IP))
 LAB_BACKUP_IP := $(or $(call vm_ip,backup),$(LAB_BACKUP_IP))
 export LAB_IP LAB_BACKUP_IP
 
-.PHONY: tools check check-quick lint molecule hooks deploy deploy-new-disk new-disk require-disk lab-up lab-prepare lab-run lab-new-disk lab-test lab-verify lab-scenario-1 lab-scenario-2 lab-scenario-3 lab-scenario-4 lab-scenario-5 lab-scenario-6 lab-boot-without-data-disk lab-layout require-layout lab-rebuild lab-destroy
+.PHONY: tools check check-quick lint molecule hooks deploy deploy-new-disk new-disk require-disk lab-up lab-prepare lab-run lab-new-disk lab-test lab-verify lab-scenario-1 lab-scenario-2 lab-scenario-3 lab-scenario-4 lab-scenario-5 lab-scenario-6 lab-boot-without-data-disk lab-retention-attack lab-partial-cold-backup lab-layout require-layout lab-rebuild lab-destroy
 
 tools: $(VENV)/.installed
 
@@ -117,6 +117,9 @@ lab-scenario-1 lab-scenario-2 lab-scenario-3 lab-scenario-4 lab-scenario-5 lab-s
 
 lab-boot-without-data-disk:
 	lab/scenarios/boot-without-data-disk.sh
+
+lab-retention-attack lab-partial-cold-backup:
+	lab/scenarios/$(@:lab-%=%).sh
 
 lab-layout: require-layout
 	@test "$(LAYOUT)" != full || { echo "ERROR: give the smaller disk layout to test: LAYOUT=remote_only or LAYOUT=cold_only"; exit 1; }
