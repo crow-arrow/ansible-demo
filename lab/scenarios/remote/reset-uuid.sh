@@ -19,5 +19,5 @@ if (( fsck_status > 1 )); then
   exit "$fsck_status"
 fi
 tune2fs -U "$uuid" "$part" </dev/null
-udevadm settle
+udevadm trigger --action=change --settle "$(realpath "$part")"
 blkid -s UUID -o value "$part"

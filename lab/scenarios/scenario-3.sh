@@ -9,15 +9,15 @@ log "scenario 3 step 2, P4: a new host"
 rebuild_lab_vms
 on_vm family-cloud wipe-disk.sh lab-disk-a /mnt/data
 
-log "scenario 3 step 6, P5: make deploy-new-disk"
+log "scenario 3 step 5, P5: make deploy-new-disk"
 start=$(date +%s)
 playbook family-cloud.yml --flush-cache -e disk_preparation_format=/dev/disk/by-id/lab-disk-a
 echo "TIME deploy-new-disk: $(( $(date +%s) - start ))s"
 
-log "scenario 3 steps 7 to 11: P2 from remote-b only, the new cold disk has no snapshot; P3"
+log "scenario 3 steps 6 to 10: P2 from remote-b only, the new cold disk has no snapshot; P3"
 on_vm family-cloud restore-data.sh "$LAB_BACKUP_IP" remote-b
 
-log "scenario 3 step 12: the cold disk is new, start an orchestrator run"
+log "scenario 3 step 11: the cold disk is new, start an orchestrator run"
 on_vm family-cloud orchestrator-run.sh
 
 log "P6: restore drill"

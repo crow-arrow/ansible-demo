@@ -10,7 +10,7 @@ trap 'rm -rf --one-file-system -- "$work"; rm -f -- "$api_password_file"' EXIT
 printf 'machine %s login admin password %s\n' "${admin_ui%:*}" "$(cat "$api_password_file")" > "$work/netrc"
 rm -f -- "$api_password_file"
 
-echo "=== $(date +%T) scenario 5 steps 10 and 11, P8: start nightly-b now, the API call of the button in the admin UI on the overlay"
+echo "=== $(date +%T) scenario 5 steps 9 to 11, P8: start nightly-b now, the API call of the button in the admin UI on the overlay"
 for _ in $(seq 1 30); do
   if curl -fsS -o /dev/null --netrc-file "$work/netrc" "http://$admin_ui/"; then
     break
@@ -31,13 +31,13 @@ done < /etc/restore-drill/remote-b.env
 export RESTIC_REPOSITORY="rest:http://${backup_ip}:8000/family-cloud/"
 "$restic_bin" snapshots --path /mnt/data </dev/null | tail -n 3
 
-echo "=== $(date +%T) scenario 5 step 13: a test snapshot"
+echo "=== $(date +%T) scenario 5 step 12: a test snapshot"
 echo test > "$work/append-only-test"
 out=$("$restic_bin" backup --tag append-only-test "$work/append-only-test" </dev/null)
 id=$(sed -n 's/^snapshot \([0-9a-f]*\) saved$/\1/p' <<<"$out")
 echo "test snapshot: $id"
 
-echo "=== $(date +%T) scenario 5 steps 14 and 15: the delete must fail"
+echo "=== $(date +%T) scenario 5 steps 13 and 14: the delete must fail"
 if "$restic_bin" forget "$id" </dev/null; then
   echo "ERROR: forget succeeded, the server is not append-only"
   exit 1

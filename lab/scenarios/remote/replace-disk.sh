@@ -16,7 +16,7 @@ chmod 0600 "$image"
 /usr/local/sbin/lab-disks >/dev/null
 udevadm settle
 
-echo "=== $(date +%T) P7 steps 1 and 2: find the new disk"
+echo "=== $(date +%T) P9 steps 1 and 2: find the new disk"
 ls -l /dev/disk/by-id/lab-disk-"$letter"*
 wipefs --no-act --json --output TYPE,USAGE "/dev/disk/by-id/lab-disk-$letter"
 

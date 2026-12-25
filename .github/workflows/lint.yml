@@ -67,7 +67,7 @@ jobs:
       - name: shellcheck
         run: |
           find "$RUNNER_TEMP/scripts" -name '*.sh' -print0 | xargs -0 shellcheck
-          shellcheck -x lab/scenarios/*.sh lab/scenarios/remote/*.sh tests/check-disk-layout.sh .githooks/pre-commit
+          shellcheck -x lab/scenarios/*.sh lab/scenarios/remote/*.sh scripts/*.sh tests/check-disk-layout.sh .githooks/pre-commit
 
       - name: ruff
         run: ruff check --no-cache .

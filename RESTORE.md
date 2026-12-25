@@ -107,7 +107,7 @@ Do these steps on the family cloud host.
    ```
 
 4. If the cold disk works, has a snapshot of `cold-c` and is not suspect, open `cold-c` with
-   [P1](#p1-open-a-repository). If not, go to step 8. In the `cold_only` disk layout,
+   [P1](#p1-open-a-repository). If not, go to step 7. In the `cold_only` disk layout,
    open `cold-c` in any case: it is the only copy.
 5. Restore the latest snapshot of `cold-c`:
 
@@ -115,17 +115,11 @@ Do these steps on the family cloud host.
    time "$RESTIC" restore latest:/mnt/data --path /mnt/data --target /mnt/data
    ```
 
-   To restore an older snapshot, use its ID in place of `latest`.
+   To restore an older snapshot, use its ID in place of `latest`, here and in steps 8 and 10.
 6. Verify: restic shows no error. Write down the time.
-7. In the `cold_only` disk layout there is no `remote-b`: keep the cold disk mounted and go
-   to step 11. Otherwise unmount the cold disk:
-
-   ```bash
-   umount /mnt/backup-c
-   ```
-
-8. Open `remote-b` with [P1](#p1-open-a-repository).
-9. Restore the latest snapshot of `remote-b` on top:
+7. In the `cold_only` disk layout, go to step 10. Otherwise open `remote-b` with
+   [P1](#p1-open-a-repository).
+8. Restore the latest snapshot of `remote-b` on top:
 
    ```bash
    time "$RESTIC" restore latest:/mnt/data --path /mnt/data --target /mnt/data --overwrite if-changed --delete
@@ -133,18 +127,16 @@ Do these steps on the family cloud host.
 
    CAUTION: Keep `latest:/mnt/data` and `--target /mnt/data` together. With another
    target, `--delete` deletes files outside the data disk.
-
-   To restore an older snapshot, use its ID in place of `latest`.
-10. Verify: restic shows no error. Write down the time.
-11. Compare the size of the snapshot with the size of the data disk:
+9. Verify: restic shows no error. Write down the time.
+10. Compare the size of the snapshot with the size of the data disk:
 
     ```bash
     "$RESTIC" stats latest --path /mnt/data --mode restore-size
     du -sh --apparent-size /mnt/data
     ```
 
-12. Verify: the two sizes are almost the same.
-13. If the cold disk is still mounted, unmount it:
+11. Verify: the two sizes are almost the same.
+12. If you mounted the cold disk, unmount it:
 
     ```bash
     umount /mnt/backup-c
@@ -260,6 +252,17 @@ not change `immich_version` before the end of the restore.
 
    It runs `ansible-playbook family-cloud.yml --ask-vault-pass --flush-cache`.
 
+   For a new data disk or a new remote backup disk, run this in its place. It makes a
+   partition and a file system on this disk first:
+
+   ```bash
+   make deploy-new-disk DISK=/dev/disk/by-id/<disk-id>
+   ```
+
+   If this run fails after it made the file system, run `make deploy`. If it fails between
+   the partition and the file system, make the disk empty with
+   `sudo wipefs -a /dev/disk/by-id/<disk-id>` and run it again.
+
    CAUTION: Do not use `--limit`. The playbook reads the overlay address of the other
    host. With `--limit`, it can use an old address from the fact cache.
 2. Verify: the recap shows `failed=0` for both hosts.
@@ -285,36 +288,27 @@ not change `immich_version` before the end of the restore.
 
 ### P7. Prepare a new cold disk
 
-The playbook prepares a new data disk and a new remote backup disk. Prepare the cold disk by
-hand, with the same layout: a GPT with one partition over the whole disk, and an ext4 file
-system on the partition. Steps 1 and 2 also find a new data disk or remote backup disk.
+Only the cold disk is prepared by hand. The playbook prepares a new data disk and a new
+remote backup disk.
 
-1. Find the new disk:
-
-   ```bash
-   lsblk -o NAME,SIZE,MODEL,SERIAL,MOUNTPOINTS
-   ls -l /dev/disk/by-id/
-   ```
-
-2. Make sure that `<disk-id>` is the new disk: compare the serial number with the label
-   on the disk.
+1. Do [P9](#p9-find-a-new-disk).
 
    CAUTION: The next step erases the disk. A wrong `<disk-id>` erases another disk.
-3. Make a GPT with one partition over the whole disk:
+2. Make a GPT with one partition over the whole disk:
 
    ```bash
    sudo parted --script /dev/disk/by-id/<disk-id> mklabel gpt mkpart backup-c ext4 0% 100%
    sudo udevadm settle
    ```
 
-4. Verify: `ls -l /dev/disk/by-id/<disk-id>-part1` shows the partition.
-5. Make a file system on the partition:
+3. Verify: `ls -l /dev/disk/by-id/<disk-id>-part1` shows the partition.
+4. Make a file system on the partition:
 
    ```bash
    sudo mkfs.ext4 /dev/disk/by-id/<disk-id>-part1
    ```
 
-6. Show the UUID of the new file system:
+5. Show the UUID of the new file system:
 
    ```bash
    sudo blkid -s UUID -o value /dev/disk/by-id/<disk-id>-part1
@@ -336,125 +330,68 @@ overlay address, port 9898.
 
    Open `http://127.0.0.1:9898`. Stop the tunnel with Ctrl+C when you are done.
 
-## 1. Some photos are deleted
+### P9. Find a new disk
 
-Lab run: 2026-12-24, see the [lab log](docs/restore-notes.md#lab-log).
+1. On the host with the new disk, show the disks:
+
+   ```bash
+   lsblk -o NAME,SIZE,MODEL,SERIAL,MOUNTPOINTS
+   ls -l /dev/disk/by-id/
+   ```
+
+2. Make sure that `<disk-id>` is the new disk: compare the serial number with the label
+   on the disk.
+3. For a data disk or a remote backup disk, set `disk_preparation_device` of this host in the
+   inventory to `/dev/disk/by-id/<disk-id>`.
+
+## 1. Some photos are deleted
 
 1. Ask the family member what is missing: the dates, the albums, and when the photos
    disappeared.
 2. In the Immich web UI, open the trash.
 3. If the photos are in the trash, restore them there. Verify: they are in the timeline.
    Stop here.
-4. On the family cloud host, open `remote-b` with [P1](#p1-open-a-repository).
-5. Select the last snapshot before the photos disappeared. Write down its ID.
-6. Make a temporary directory for the restore:
+4. On your computer, copy the script of this repository to the family cloud host:
 
    ```bash
-   dir=$(mktemp -d /var/tmp/restore-photos.XXXXXX)
-   echo "$dir"
+   scp scripts/deleted-photos.sh admin@<family-cloud>:
    ```
 
-   Do not use a directory on the data disk.
-7. Find the newest database dump in the snapshot:
+5. On the family cloud host, open `remote-b` with [P1](#p1-open-a-repository). Stay in this
+   shell for the next steps.
+6. Select the last snapshot before the photos disappeared. Write down its ID.
+7. List the photos and albums that are in the snapshot, but not in Immich. This changes
+   nothing in Immich:
 
    ```bash
-   dump=$("$RESTIC" ls <snapshot ID> /mnt/data/immich/backups | grep '\.sql\.gz$' | sort | tail -n 1)
-   echo "$dump"
+   bash /home/admin/deleted-photos.sh find <snapshot ID>
    ```
 
-8. Start a temporary database with this dump:
+   Each line shows the owner, the date, the name and the albums of one photo. The last
+   value is the date when the photo went to the trash. It is empty if the photo was not
+   in the trash at the time of the snapshot.
+8. Verify: the lists show what the family member misses. If they do not, go to step 6 and
+   select an older snapshot.
+9. In `deleted-photos.tsv` in the directory that the script shows, delete the lines of the
+   photos that the family member does not want back:
 
    ```bash
-   image=$(docker inspect --format '{{.Config.Image}}' immich_postgres)
-   docker run -d --name restore-photos-db --network none -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_USER=postgres -e POSTGRES_DB=immich "$image"
-   until docker logs restore-photos-db 2>&1 | grep -q 'PostgreSQL init process complete' && docker exec restore-photos-db pg_isready -q -U postgres -d immich; do sleep 2; done
-   "$RESTIC" dump <snapshot ID> "$dump" | gunzip | docker exec -i restore-photos-db psql -q -U postgres -d immich -v ON_ERROR_STOP=1 --single-transaction >/dev/null
+   nano /var/tmp/restore-photos.<suffix>/deleted-photos.tsv
    ```
 
-9. Copy the IDs of the photos and albums of the live database into it:
-
-   ```bash
-   {
-     echo 'CREATE TABLE live_asset (id uuid); CREATE TABLE live_album (id uuid);'
-     echo 'COPY live_asset FROM STDIN;'
-     docker exec immich_postgres psql -tA -U postgres -d immich -c 'SELECT id FROM asset'
-     echo '\.'
-     echo 'COPY live_album FROM STDIN;'
-     docker exec immich_postgres psql -tA -U postgres -d immich -c 'SELECT id FROM album WHERE "deletedAt" IS NULL'
-     echo '\.'
-   } | docker exec -i restore-photos-db psql -q -U postgres -d immich -v ON_ERROR_STOP=1
-   ```
-
-10. List the photos that are in the snapshot, but not in the live database:
+10. Restore the photos of the list, with one directory for each owner:
 
     ```bash
-    docker exec -i restore-photos-db psql -tA -F "$(printf '\t')" -U postgres -d immich > "$dir/deleted-photos.tsv" <<'SQL'
-    SELECT u.email, a."fileCreatedAt"::date, a."originalFileName", a."originalPath",
-           coalesce(string_agg(DISTINCT al."albumName", ', '), ''),
-           coalesce(a."deletedAt"::date::text, '')
-    FROM asset a
-    JOIN "user" u ON u.id = a."ownerId"
-    LEFT JOIN album_asset aa ON aa."assetId" = a.id
-    LEFT JOIN album al ON al.id = aa."albumId"
-    WHERE a.id NOT IN (SELECT id FROM live_asset)
-    GROUP BY u.email, a.id
-    ORDER BY 1, 2;
-    SQL
-    cut -f1-3,5,6 "$dir/deleted-photos.tsv"
+    bash /home/admin/deleted-photos.sh restore /var/tmp/restore-photos.<suffix>
     ```
 
-    Each line shows the owner, the date, the name and the albums of one photo. The last
-    value is the date when the photo went to the trash. It is empty if the photo was not
-    in the trash at the time of the snapshot.
-11. List the albums that are in the snapshot, but not in the live database:
-
-    ```bash
-    docker exec -i restore-photos-db psql -tA -F "$(printf '\t')" -U postgres -d immich > "$dir/deleted-albums.tsv" <<'SQL'
-    SELECT al."albumName", a."originalFileName", a."fileCreatedAt"::date
-    FROM album al
-    JOIN album_asset aa ON aa."albumId" = al.id
-    JOIN asset a ON a.id = aa."assetId"
-    WHERE al."deletedAt" IS NULL AND al.id NOT IN (SELECT id FROM live_album)
-    ORDER BY 1, 3;
-    SQL
-    cat "$dir/deleted-albums.tsv"
-    ```
-
-12. Remove the temporary database:
-
-    ```bash
-    docker rm -f -v restore-photos-db
-    ```
-
-13. Verify: the lists show what the family member misses. If the lists are empty, go to
-    step 5 and select an older snapshot.
-14. In `$dir/deleted-photos.tsv`, delete the lines of the photos that the family member
-    does not want back.
-15. Restore the photos, with one directory for each owner:
-
-    ```bash
-    while IFS=$'\t' read -r email day name path albums trashed; do
-      mkdir -p "$dir/$email"
-      out="$dir/$email/$name"
-      n=1
-      while [[ -e "$out" ]]; do n=$((n + 1)); out="$dir/$email/$n-$name"; done
-      "$RESTIC" dump <snapshot ID> "/mnt/data/immich${path#/data}" > "$out"
-    done < "$dir/deleted-photos.tsv"
-    ```
-
-16. Give the directory to the admin:
-
-    ```bash
-    chown -R admin:admin "$dir"
-    ```
-
-17. Copy the directory to your computer:
+11. On your computer, copy the directory:
 
     ```bash
     scp -r admin@<family-cloud>:/var/tmp/restore-photos.<suffix> .
     ```
 
-18. Upload the photos of each directory to the account of its owner. The admin cannot
+12. Upload the photos of each directory to the account of its owner. The admin cannot
     upload to the account of another user in the web UI. Do one of these:
     - Give the directory to the owner. The owner uploads the photos in the Immich web UI.
     - Ask the owner to make an API key with only the permission `asset.upload`, in the
@@ -469,22 +406,20 @@ Lab run: 2026-12-24, see the [lab log](docs/restore-notes.md#lab-log).
       ```
 
       Then ask the owner to delete the API key.
-19. Verify: the photos are in the timeline.
-20. Add the photos to their albums again. The albums are in the last column of
+13. Verify: the photos are in the timeline.
+14. Add the photos to their albums again. The albums are in the last column of
     `deleted-photos.tsv`.
-21. For each album in `deleted-albums.tsv`, make a new album with the same name. Add the
+15. For each album in `deleted-albums.tsv`, make a new album with the same name. Add the
     photos of the list. These photos are still in Immich.
-22. Delete the temporary directory on the host:
+16. Delete the directory and the script on the host:
 
     ```bash
-    rm -rf --one-file-system -- "$dir"
+    rm -rf --one-file-system -- /var/tmp/restore-photos.<suffix> /home/admin/deleted-photos.sh
     ```
 
-23. Delete the copy on your computer.
+17. Delete the copy on your computer.
 
 ## 2. The data disk fails
-
-Lab run: 2026-12-24, see the [lab log](docs/restore-notes.md#lab-log).
 
 1. Stop Backrest, the orchestrator timer and Immich:
 
@@ -494,39 +429,30 @@ Lab run: 2026-12-24, see the [lab log](docs/restore-notes.md#lab-log).
    ```
 
 2. Shut down the host. Replace the data disk. Start the host.
-3. Find the new disk: do steps 1 and 2 of [P7](#p7-prepare-a-new-cold-disk).
-   Do not do the other steps of P7: the playbook does them.
-4. In the inventory, set `disk_preparation_device` of the family cloud host to
-   `/dev/disk/by-id/<disk-id>`.
-5. Make a partition and a file system on the new disk, and mount it:
+3. Do [P9](#p9-find-a-new-disk).
+4. Make a partition and a file system on the new disk, and mount it:
 
    ```bash
    make new-disk DISK=/dev/disk/by-id/<disk-id>
    ```
 
-   It runs `ansible-playbook family-cloud.yml --ask-vault-pass --tags disk_preparation
-   -e disk_preparation_format=/dev/disk/by-id/<disk-id>` and changes nothing else on the
-   hosts. Only the disk with this ID is formatted. If no host in the inventory has this
-   `disk_preparation_device`, the run stops before any change.
-
-   The playbook refuses a disk that has a file system or a partition table. It makes a GPT
-   with one partition over the whole disk and an ext4 file system on it, writes its UUID to
-   `/etc/fstab` and mounts it.
+   It changes nothing else on the hosts, so Backrest and Immich stay stopped. It refuses a
+   disk that has a file system or a partition table.
 
    CAUTION: Use `make new-disk` only for a new disk. Do not put `disk_preparation_format`
    into the inventory.
 
-   If the run fails after it made the file system, run it again without the flag, so that
-   Backrest and Immich stay stopped:
+   If the run fails after it made the file system, run it again without the format flag:
 
    ```bash
    ansible-playbook family-cloud.yml --ask-vault-pass --tags disk_preparation
    ```
- If it stopped between the partition and the file system,
-   make the disk empty first: `sudo wipefs -a /dev/disk/by-id/<disk-id>`.
-6. Verify: `findmnt /mnt/data` shows the new disk.
-7. Do [P2](#p2-restore-the-data-disk).
-8. Select the database:
+
+   If it fails between the partition and the file system, make the disk empty with
+   `sudo wipefs -a /dev/disk/by-id/<disk-id>` and run `make new-disk` again.
+5. Verify: `findmnt /mnt/data` shows the new disk.
+6. Do [P2](#p2-restore-the-data-disk).
+7. Select the database:
     - (a) Default: the database of the snapshot. Do [P3](#p3-load-the-immich-database-dump).
     - (b) The live database: use it only if it has important changes after the snapshot.
       Start Immich:
@@ -543,55 +469,45 @@ Lab run: 2026-12-24, see the [lab log](docs/restore-notes.md#lab-log).
 
       Find these photos in Immich by their date. Delete them. Ask the family to upload them
       again. The Immich app does not upload them again by itself.
-9. Start Backrest and the orchestrator timer:
+8. Start Backrest and the orchestrator timer:
 
    ```bash
    sudo systemctl start backrest.service backrest-orchestrator.timer
    ```
 
-10. Do [P6](#p6-back-to-normal).
+9. Do [P6](#p6-back-to-normal).
 
 ## 3. The family cloud host is lost
 
-Lab run: 2026-12-24, see the [lab log](docs/restore-notes.md#lab-log).
-
 1. If the host is compromised, do [scenario 4](#4-the-family-cloud-host-is-compromised).
 2. Do [P4](#p4-connect-to-a-rebuilt-host) for the family cloud host.
-3. Install the data disk: the old one if it works, or a new one. Find it: do steps 1 and 2
-   of [P7](#p7-prepare-a-new-cold-disk).
-4. If the disk is not the one in the inventory, set `disk_preparation_device` of the family
-   cloud host to `/dev/disk/by-id/<disk-id>`.
-5. If the old cold disk works, attach it. If not, do steps 1 to 6 of
+3. Install the data disk: the old one if it works, or a new one. If it is not the disk in
+   the inventory, do [P9](#p9-find-a-new-disk).
+4. If the old cold disk works, attach it. If not, do steps 1 to 6 of
    [scenario 6](#6-the-cold-disk-fails) with a new cold disk.
-6. Do [P5](#p5-run-the-playbook-on-both-hosts). For a new data disk, run
-   `make deploy-new-disk DISK=/dev/disk/by-id/<disk-id>` in place of `make deploy`: it
-   partitions and formats the disk first. The playbook makes the empty mountpoint immutable, writes the data disk to
-   `/etc/fstab` and mounts it. If the run fails after it made the file system, run
-   `make deploy`.
-7. Verify: `findmnt /mnt/data` shows the data disk.
-8. If the old data disk is in the host, do [P3](#p3-load-the-immich-database-dump). Go to
-   step 11.
-9. Do [P2](#p2-restore-the-data-disk).
-10. Do [P3](#p3-load-the-immich-database-dump).
-11. Start Backrest and the orchestrator timer:
+5. Do [P5](#p5-run-the-playbook-on-both-hosts). For a new data disk, use
+   `make deploy-new-disk`.
+6. Verify: `findmnt /mnt/data` shows the data disk.
+7. If the old data disk is in the host, do [P3](#p3-load-the-immich-database-dump). Go to
+   step 10.
+8. Do [P2](#p2-restore-the-data-disk).
+9. Do [P3](#p3-load-the-immich-database-dump).
+10. Start Backrest and the orchestrator timer:
 
     ```bash
     sudo systemctl start backrest.service backrest-orchestrator.timer
     ```
 
-12. If the cold disk is new, start an orchestrator run:
+11. If the cold disk is new, start an orchestrator run:
 
     ```bash
     sudo systemctl start backrest-orchestrator.service
     ```
 
-13. Verify: `weekly-c` sends a success.
-14. Do [P6](#p6-back-to-normal).
+    Verify: `weekly-c` sends a success.
+12. Do [P6](#p6-back-to-normal).
 
 ## 4. The family cloud host is compromised
-
-Lab run: 2026-12-24, also the `cold_only` branch of steps 11 and 12, see the
-[lab log](docs/restore-notes.md#lab-log).
 
 1. Disconnect the host from the network. Do not log in to it.
 2. In the Netbird dashboard, delete the peer of the host.
@@ -641,35 +557,32 @@ Lab run: 2026-12-24, also the `cold_only` branch of steps 11 and 12, see the
    ```
 
 10. Write down the snapshot ID. Leave the shell.
-11. Treat the cold disk as suspect. Do not attach it to any host. In the `cold_only` disk
-    layout steps 5 to 10 do not apply, and the cold disk is the only copy: the host had
-    its password and mounted it every week, so an attacker could change or forget its
-    snapshots. Do not attach it to the compromised host; attach it to the rebuilt host in
-    step 12.
+11. Treat the cold disk as suspect. Do not attach it to any host.
 12. Do [scenario 3](#3-the-family-cloud-host-is-lost), with these changes:
     - Install a new system disk. Do not keep the old one: with its old Immich database
       on the new data disk, Immich does not start.
     - Remove the file system from the data disk, also if it works, before
       [P5](#p5-run-the-playbook-on-both-hosts):
       `sudo wipefs -a /dev/disk/by-id/<disk-id>-part1 /dev/disk/by-id/<disk-id>`.
-      Then it is a new data disk: in step 6 of scenario 3, run
-      `make deploy-new-disk DISK=/dev/disk/by-id/<disk-id>`.
-      As with `mkfs`, the old data blocks stay on the disk until they are overwritten.
+      Then it is a new data disk: use `make deploy-new-disk` in P5.
     - Do [scenario 6](#6-the-cold-disk-fails) for the cold disk.
     - In [P2](#p2-restore-the-data-disk), restore only from `remote-b`. Use the snapshot
       ID from step 10 in place of `latest`.
-    - In the `cold_only` disk layout, in place of the two items above: in
-      [P2](#p2-restore-the-data-disk), restore from `cold-c`. In step 5 of P2, use the
-      ID of the last snapshot before the compromise in place of `latest`: find it with
-      `"$RESTIC" snapshots` and `"$RESTIC" diff <older ID> <newer ID>`. Check the restored
-      photos with the family. After the restore, do [scenario 6](#6-the-cold-disk-fails)
-      with a new cold disk.
 13. In the Immich admin UI, reset the password of each user. Give each user the new
     password. The restored database has the old password hashes.
 
-## 5. The backup server is lost
+In the `cold_only` disk layout, the cold disk is the only copy. The host had its password and
+mounted it every week, so an attacker could change or forget its snapshots. These steps are
+different:
 
-Lab run: 2026-12-24, see the [lab log](docs/restore-notes.md#lab-log).
+- Skip steps 5 to 10. Do not attach the cold disk to the compromised host. Attach it to
+  the rebuilt host.
+- In step 12, restore from `cold-c` in [P2](#p2-restore-the-data-disk). Use the ID of the last
+  snapshot before the compromise in place of `latest`: find it with `"$RESTIC" snapshots`
+  and `"$RESTIC" diff <older ID> <newer ID>`. Check the restored photos with the family.
+- After the restore, do [scenario 6](#6-the-cold-disk-fails) with a new cold disk.
+
+## 5. The backup server is lost
 
 1. Attach the cold disk to the family cloud host.
 2. Start an orchestrator run:
@@ -680,18 +593,14 @@ Lab run: 2026-12-24, see the [lab log](docs/restore-notes.md#lab-log).
 
 3. Verify: `weekly-c` sends a success.
 4. Do [P4](#p4-connect-to-a-rebuilt-host) for the backup server.
-5. Find the new remote backup disk: do steps 1 and 2 of
-   [P7](#p7-prepare-a-new-cold-disk) on the backup server. Do not do the other steps of
-   P7: the playbook does them.
-6. In the inventory, set `disk_preparation_device` of the backup server to
-   `/dev/disk/by-id/<disk-id>`.
-7. On the family cloud host, stop Backrest:
+5. On the backup server, do [P9](#p9-find-a-new-disk) for the new remote backup disk.
+6. On the family cloud host, stop Backrest:
 
    ```bash
    sudo systemctl stop backrest.service
    ```
 
-8. Remove the ID of the old `remote-b` from the Backrest config:
+7. Remove the ID of the old `remote-b` from the Backrest config:
 
    ```bash
    sudo python3 -I - /var/lib/backrest/config.json <<'EOF'
@@ -707,16 +616,13 @@ Lab run: 2026-12-24, see the [lab log](docs/restore-notes.md#lab-log).
    EOF
    ```
 
-9. Do [P5](#p5-run-the-playbook-on-both-hosts). Run
-   `make deploy-new-disk DISK=/dev/disk/by-id/<disk-id>` in place of `make deploy`: it
-   partitions and formats the new remote backup disk first, writes it to `/etc/fstab` and
-   mounts it. If the run fails after it made the file system, run `make deploy`. Verify:
+8. Do [P5](#p5-run-the-playbook-on-both-hosts) with `make deploy-new-disk`. Verify:
    `findmnt /mnt/backup-b` on the backup server shows the new disk.
-10. Open the Backrest admin UI ([P8](#p8-open-the-backrest-admin-ui)). Verify: the
+9. Open the Backrest admin UI ([P8](#p8-open-the-backrest-admin-ui)). Verify: the
     repository `remote-b` has no error.
-11. In the Backrest admin UI, start the plan `nightly-b` now.
-12. Verify: `nightly-b` sends a success. Write down the time.
-13. On the family cloud host, make a test snapshot:
+10. In the Backrest admin UI, start the plan `nightly-b` now.
+11. Verify: `nightly-b` sends a success. Write down the time.
+12. On the family cloud host, make a test snapshot:
 
     ```bash
     sudo -i
@@ -732,29 +638,26 @@ Lab run: 2026-12-24, see the [lab log](docs/restore-notes.md#lab-log).
     ```
 
     Write down the ID from `snapshot <ID> saved`.
-14. Try to delete the test snapshot:
+13. Try to delete the test snapshot:
 
     ```bash
     "$RESTIC" forget <test snapshot ID>
     ```
 
-15. Verify: restic shows an error and the snapshot stays. If the delete succeeds, the
+14. Verify: restic shows an error and the snapshot stays. If the delete succeeds, the
     server is not append-only. Stop and fix `rest-server`.
-16. On the backup server, delete the test snapshot:
+15. On the backup server, delete the test snapshot:
 
     ```bash
     sudo -u restic restic --no-cache -r /mnt/backup-b/restic/family-cloud --password-file /etc/backup-server/family-cloud.pass forget <test snapshot ID>
     ```
 
-17. Do [P6](#p6-back-to-normal).
+16. Do [P6](#p6-back-to-normal).
 
 ## 6. The cold disk fails
 
-Lab run: 2026-12-24, see the [lab log](docs/restore-notes.md#lab-log).
-
 1. Attach the new cold disk to the family cloud host.
-2. Find the new disk, make a partition and a file system on it: do
-   [P7](#p7-prepare-a-new-cold-disk).
+2. Do [P7](#p7-prepare-a-new-cold-disk).
 3. Set the new UUID in `disk_c_uuid` in the inventory.
 4. Make the repository `cold-c` on the new disk:
 

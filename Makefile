@@ -15,7 +15,7 @@ LAB_IP := $(or $(call vm_ip,family-cloud),$(LAB_IP))
 LAB_BACKUP_IP := $(or $(call vm_ip,backup),$(LAB_BACKUP_IP))
 export LAB_IP LAB_BACKUP_IP
 
-.PHONY: tools check check-quick lint molecule hooks deploy deploy-new-disk new-disk require-disk lab-up lab-prepare lab-run lab-new-disk lab-test lab-verify lab-scenario-2 lab-scenario-3 lab-scenario-5 lab-scenario-6 lab-boot-without-data-disk lab-layout require-layout lab-rebuild lab-destroy
+.PHONY: tools check check-quick lint molecule hooks deploy deploy-new-disk new-disk require-disk lab-up lab-prepare lab-run lab-new-disk lab-test lab-verify lab-scenario-1 lab-scenario-2 lab-scenario-3 lab-scenario-4 lab-scenario-5 lab-scenario-6 lab-boot-without-data-disk lab-layout require-layout lab-rebuild lab-destroy
 
 tools: $(VENV)/.installed
 
@@ -55,7 +55,7 @@ check-quick: $(VENV)/.installed
 	ansible-playbook -i lab/inventory.yml tests/render-scripts.yml -e render_dir="$$work/scripts/lab" >/dev/null; \
 	echo "--- shellcheck"; \
 	find "$$work/scripts" -name '*.sh' -print0 | xargs -0 $(TOOLS)/shellcheck; \
-	$(TOOLS)/shellcheck -x lab/scenarios/*.sh lab/scenarios/remote/*.sh tests/check-disk-layout.sh .githooks/pre-commit; \
+	$(TOOLS)/shellcheck -x lab/scenarios/*.sh lab/scenarios/remote/*.sh scripts/*.sh tests/check-disk-layout.sh .githooks/pre-commit; \
 	echo "--- ruff"; \
 	$(TOOLS)/ruff check --no-cache .
 
@@ -121,7 +121,7 @@ lab-verify:
 	$(PLAYBOOK) lab/verify.yml
 	$(PLAYBOOK) restore-drill.yml
 
-lab-scenario-2 lab-scenario-3 lab-scenario-5 lab-scenario-6:
+lab-scenario-1 lab-scenario-2 lab-scenario-3 lab-scenario-4 lab-scenario-5 lab-scenario-6:
 	lab/scenarios/scenario-$(@:lab-scenario-%=%).sh
 
 lab-boot-without-data-disk:
