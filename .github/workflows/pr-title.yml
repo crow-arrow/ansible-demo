@@ -1,0 +1,29 @@
+---
+name: Pull request title
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-title:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: The title follows Conventional Commits
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^(feat|fix|deps|perf|revert|docs|refactor|test|build|ci|chore)(\([a-z0-9_./-]+\))?!?: [^ ].*$'
+          if [[ ! "$TITLE" =~ $pattern ]]; then
+            echo "::error::Write the title as 'type(scope): summary', for example 'fix(backrest): keep real snapshots'. See docs/releases.md."
+            exit 1
+          fi
+          echo "OK: the title follows Conventional Commits"
