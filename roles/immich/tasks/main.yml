@@ -42,6 +42,7 @@
     - "{{ immich_project_dir }}"
     - "{{ immich_upload_location }}"
     - "{{ immich_db_data_location | dirname }}"
+    - "{{ immich_cache_location }}"
   tags: [immich]
 
 - name: Write the Immich environment

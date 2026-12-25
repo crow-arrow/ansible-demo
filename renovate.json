@@ -123,11 +123,11 @@
       "groupName": null
     },
     {
-      "description": "Stay on PostgreSQL 14 and compare the VectorChord version in the tag",
+      "description": "Stay on PostgreSQL 19 and compare the VectorChord version in the tag",
       "matchPackageNames": [
         "ghcr.io/immich-app/postgres"
       ],
-      "versioning": "regex:^(?<compatibility>14)-vectorchord(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(-pgvectors\\d+\\.\\d+\\.\\d+)?$"
+      "versioning": "regex:^(?<compatibility>19)-vectorchord(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
     },
     {
       "description": "The version and the checksums of one program change together, and each program comes on its own",
