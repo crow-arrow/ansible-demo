@@ -1,9 +1,9 @@
 ---
 # Pinned release. Images of postgres and valkey: from the docker-compose.yml of
 # that release, with their digests.
-immich_version: "v3.4.3"
-immich_postgres_image: "ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23"
-immich_redis_image: "docker.io/valkey/valkey:9@sha256:418652cfb58ef879d4978c33553735d7147016032d5aefaa14c828e611eb9dfd"
+immich_version: "v4.0.1"
+immich_postgres_image: "ghcr.io/immich-app/postgres:19-vectorchord1.5.0@sha256:a1c18549fff597b92a7b7dbe25aac3f0a284195b2ca49d89a5fb15a1a226e0c3"
+immich_redis_image: "docker.io/valkey/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7"
 
 immich_project_dir: /opt/immich
 
@@ -15,6 +15,8 @@ immich_data_mount: /mnt/data
 # Live postgres files on the local disk. Not backed up: the dumps are.
 # The postgres container owns this directory; the role creates only its parent.
 immich_db_data_location: /var/lib/immich/postgres
+# Data that Immich can download again. On the local disk, not backed up.
+immich_cache_location: /var/lib/immich/cache
 
 immich_db_username: postgres
 immich_db_name: immich

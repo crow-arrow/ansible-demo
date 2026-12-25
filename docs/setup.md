@@ -109,3 +109,29 @@ part with tags:
 ```bash
 ansible-playbook family-cloud.yml --ask-vault-pass --limit backup_server --tags backup_server
 ```
+
+### Upgrade a PostgreSQL 14 database of Immich
+
+A new host starts with PostgreSQL 19. A host that ran Immich with PostgreSQL 14 needs one run
+with the upgrade image of Immich. The normal image does not touch the old database: it stops
+and names the old version in `docker logs immich_postgres`.
+
+1. Make sure that the last backup is complete.
+2. Upgrade the database, Immich is down for the time of the run:
+
+   ```bash
+   ansible-playbook family-cloud.yml --ask-vault-pass --limit family_cloud --tags immich \
+     -e immich_postgres_image=ghcr.io/immich-app/postgres:19-vectorchord1.5.0-upgrade@sha256:2f889bba4bae8f4dea738d6211339cd062a9ff59793d8eeafc820e2874c4d5ed
+   ```
+
+3. Look for `Major upgrade 14 -> 19 complete` in `docker logs immich_postgres`.
+4. Run the playbook as usual: it changes to the normal image.
+5. Check the photos and the search. Then delete the old database, `14.bak` in the folder of
+   `immich_db_data_location`.
+
+To go back while `14.bak` exists: the old database knows nothing of the photos that were added
+after the upgrade, so copy them first. Stop Immich, delete the folder `19`, move the contents
+of `14.bak` back into the folder of `immich_db_data_location`, check out the release `v1.0.0`
+of this repository and run the playbook. It has the last images with PostgreSQL 14. The images
+and the database go back together: do not start Immich 3 on the database that Immich 4 has
+changed.
