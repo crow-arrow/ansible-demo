@@ -5,13 +5,13 @@ backrest_group: backup
 backrest_home: /var/lib/backrest
 backrest_shell: /usr/sbin/nologin
 
-backrest_version: "1.14.1"
+backrest_version: "1.15.1"
 backrest_arch_map:
   x86_64: x86_64
   aarch64: arm64
 backrest_checksums:
-  x86_64: "sha256:acc7835a9c55b3d254f0fa285cacbe87ac912cb7e069d0211924838020e6921c" # garethgeorge/backrest v1.14.1
-  aarch64: "sha256:b53718cd6e042e7d99538cb652968ab966a5c53fabd556785648ceb13320a320" # garethgeorge/backrest v1.14.1
+  x86_64: "sha256:d1e651847794bcea746638915a7072b9f2b1284758c3dcbbc5d2e9572a20a565" # garethgeorge/backrest v1.15.1
+  aarch64: "sha256:fec8e8d6165c39c85be634ae9405c6d8ccf954af77cf2193572911e9a0b54eac" # garethgeorge/backrest v1.15.1
 
 backrest_bin: /usr/local/bin/backrest
 backrest_lib: /usr/local/lib/backrest
