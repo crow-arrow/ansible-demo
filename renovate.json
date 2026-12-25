@@ -48,6 +48,18 @@
     },
     {
       "customType": "regex",
+      "description": "Checksum of a release file for each CPU architecture, with the repository and the release tag behind it",
+      "managerFilePatterns": [
+        "/^roles/(backrest|backup_server|beszel)/defaults/main\\.yml$/"
+      ],
+      "matchStrings": [
+        "(?:x86_64|aarch64): \"sha256:(?<currentDigest>[a-f0-9]{64})\" # (?<depName>\\S+) (?<currentValue>v\\S+)"
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "versioningTemplate": "semver-coerced"
+    },
+    {
+      "customType": "regex",
       "description": "Version of immich-app/immich in the immich role",
       "managerFilePatterns": [
         "/^roles/immich/defaults/main\\.yml$/"
@@ -85,6 +97,13 @@
       ]
     },
     {
+      "description": "A new linter can find new faults, so the tools do not hold up the other updates",
+      "matchFileNames": [
+        "requirements-dev.txt"
+      ],
+      "groupName": "development tools"
+    },
+    {
       "description": "A new Python version can break the tools, so it comes on its own",
       "matchManagers": [
         "github-actions"
@@ -111,14 +130,21 @@
       "versioning": "regex:^(?<compatibility>14)-vectorchord(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(-pgvectors\\d+\\.\\d+\\.\\d+)?$"
     },
     {
-      "description": "The download of these programs has a checksum per CPU architecture that Renovate does not update, so each one comes on its own",
+      "description": "The version and the checksums of one program change together, and each program comes on its own",
       "matchPackageNames": [
         "garethgeorge/backrest",
         "restic/rest-server",
         "henrygd/beszel"
       ],
+      "groupName": null
+    },
+    {
+      "description": "The CI does not test the immich role, so each Immich version comes on its own",
+      "matchPackageNames": [
+        "immich-app/immich"
+      ],
       "prBodyNotes": [
-        "Update the checksums in the `defaults/main.yml` of the role before the merge."
+        "The CI does not test this role. Run it in the lab before the merge."
       ],
       "groupName": null
     }

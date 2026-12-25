@@ -10,7 +10,7 @@ echo "OK: $data_path is mounted"
 
 for _ in $(seq 1 12); do
   systemctl start notify-check.service || true
-  if tail -n +"$(( sink_before + 1 ))" "$sink_log" | grep -q '/hc/immich?'; then
+  if grep -q '/hc/immich?' <<<"$(tail -n +"$(( sink_before + 1 ))" "$sink_log")"; then
     echo "OK: Immich answers after the reboot"
     echo "RESULT immich-up"
     exit 0
