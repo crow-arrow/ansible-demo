@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.1](https://github.com/crow-arrow/family-cloud-ansible/compare/v2.0.0...v2.0.1) (2026-12-25)
+
+
+### Updated services
+
+* update docker.io/valkey/valkey:9 docker digest to 4f4df43 ([#38](https://github.com/crow-arrow/family-cloud-ansible/issues/38)) ([7544e0e](https://github.com/crow-arrow/family-cloud-ansible/commit/7544e0e12a7a28dd89d3f02444d181e561798d4a))
+
 ## [2.0.0](https://github.com/crow-arrow/family-cloud-ansible/compare/v1.0.0...v2.0.0) (2026-12-25)
 
 
