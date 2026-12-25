@@ -3,7 +3,7 @@
 # that release, with their digests.
 immich_version: "v4.0.1"
 immich_postgres_image: "ghcr.io/immich-app/postgres:19-vectorchord1.5.0@sha256:a1c18549fff597b92a7b7dbe25aac3f0a284195b2ca49d89a5fb15a1a226e0c3"
-immich_redis_image: "docker.io/valkey/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7"
+immich_redis_image: "docker.io/valkey/valkey:9@sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d"
 
 immich_project_dir: /opt/immich
 
