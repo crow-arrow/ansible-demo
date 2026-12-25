@@ -5,12 +5,14 @@ modules of the current directory and PYTHONPATH out of it.
 
   latest-snapshot            reads 'restic snapshots --json' on stdin,
                              prints the id of the latest one, or nothing
-  pick WORK SAMPLE DUMP      picks the files to restore from WORK/ls.json
+  pick WORK BYTES DUMP       picks the files to restore from WORK/ls.json
   compare WORK               compares the restored files with the originals
+  uncache DIR                drops the files of DIR from the page cache
 """
 
 import datetime
 import hashlib
+import heapq
 import json
 import os
 import random
@@ -41,17 +43,26 @@ def slim(node):
     return {"path": node["path"], "size": node.get("size", 0), "mtime": node["mtime"]}
 
 
-def pick(work, sample, dump_dir):
+def include_pattern(path):
+    """A line of 'restic restore --include-file' that matches only this path:
+    restic expands $NAME in the file and reads the rest as a glob pattern."""
+    return re.sub(r"([\\*?\[\]])", r"\\\1", path).replace("$", "$$")
+
+
+def pick(work, sample_bytes, dump_dir):
     """Writes into WORK:
-    include  one path per line (empty: the whole data path)
+    include  one pattern per line (empty: the whole data path)
     files    the snapshot's metadata of every picked file (JSON)
     dump     path of the newest Immich dump, or nothing
+    bytes    total size of the picked files
 
-    SAMPLE files are picked at random in one pass over the snapshot, with
-    reservoir sampling: memory holds SAMPLE files, however large the library.
-    SAMPLE 0 picks every file.
+    Files are picked at random until they hold BYTES, in one pass over the
+    snapshot: every file draws a random key, and the heap keeps the files with
+    the lowest keys that are needed to reach BYTES. Memory holds the sample,
+    however large the library. BYTES 0 picks every file.
     """
-    reservoir = []
+    heap = []
+    heap_bytes = 0
     seen = 0
     dump = None
     for node in snapshot_files(work):
@@ -63,23 +74,25 @@ def pick(work, sample, dump_dir):
             and (dump is None or node["path"] > dump["path"])
         ):
             dump = slim(node)
-        if sample == 0 or len(reservoir) < sample:
-            reservoir.append(slim(node))
-        else:
-            slot = random.randrange(seen)
-            if slot < sample:
-                reservoir[slot] = slim(node)
-    picked = reservoir
-    if sample > 0 and dump and dump["path"] not in {f["path"] for f in picked}:
+        item = slim(node)
+        heapq.heappush(heap, (-random.random(), seen, item))
+        heap_bytes += item["size"]
+        while sample_bytes > 0 and heap_bytes - heap[0][2]["size"] >= sample_bytes:
+            heap_bytes -= heapq.heappop(heap)[2]["size"]
+    picked = [item for _, _, item in heap]
+    if dump and dump["path"] not in {f["path"] for f in picked}:
         picked.append(dump)
-    include = [f["path"] for f in picked] if sample > 0 else []
+    include = [include_pattern(f["path"]) for f in picked] if len(picked) < seen else []
+    picked_bytes = sum(f["size"] for f in picked)
     with open(os.path.join(work, "include"), "w") as fh:
         fh.write("".join(p + "\n" for p in include))
     with open(os.path.join(work, "files"), "w") as fh:
         json.dump(picked, fh)
     with open(os.path.join(work, "dump"), "w") as fh:
         fh.write(dump["path"] if dump else "")
-    print(f"{seen} files in the snapshot, {len(picked)} picked")
+    with open(os.path.join(work, "bytes"), "w") as fh:
+        fh.write(str(picked_bytes))
+    print(f"{seen} files in the snapshot, {len(picked)} picked, {picked_bytes / 1e6:.0f} MB")
 
 
 def sha256(path):
@@ -130,14 +143,30 @@ def compare(work):
         sys.exit("no restored file could be compared with an original")
 
 
+def uncache(directory):
+    """Drops the files of a repository on a local disk from the page cache.
+    The backup and the check just before the restore leave them in memory, and
+    the restore would measure the memory instead of the disk."""
+    os.sync()
+    for parent, _, names in os.walk(directory):
+        for name in names:
+            fd = os.open(os.path.join(parent, name), os.O_RDONLY)
+            try:
+                os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+            finally:
+                os.close(fd)
+
+
 def main(argv):
     match argv:
         case ["latest-snapshot"]:
             latest_snapshot()
-        case ["pick", work, sample, dump_dir]:
-            pick(work, int(sample), dump_dir)
+        case ["pick", work, sample_bytes, dump_dir]:
+            pick(work, int(sample_bytes), dump_dir)
         case ["compare", work]:
             compare(work)
+        case ["uncache", directory]:
+            uncache(directory)
         case _:
             sys.exit(__doc__)
 

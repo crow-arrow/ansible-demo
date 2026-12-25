@@ -139,6 +139,6 @@ notify_service_checks:
     netbird: false
 
 restore_drill_sample_percent: 100
-restore_drill_sample_files: 5
+restore_drill_sample_mb: 100
 restore_drill_min_assets: 1
 restore_drill_on_calendar: "2099-01-01 00:00:00"

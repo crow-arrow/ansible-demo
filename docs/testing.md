@@ -47,7 +47,9 @@ works the same on macOS, Linux and Windows. The lab uses public test values from
   check every time and reaches Healthchecks only; both hosts send a heartbeat; and a disk
   alert on the hub reaches both channels, a push message and an email, then the recovery.
   The lab turns on both hub channels to test both.
-  Then the restore drill restores everything from both repositories.
+  The restore drill reports the restore rate of every repository.
+  Then a second restore drill reads all data of both repositories and restores a random
+  sample of 100 MB from each.
 
 Netbird is off in the lab (it needs an account): the VM addresses stand in for overlay
 addresses. Immich runs without face recognition to fit the VM's memory.

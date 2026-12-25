@@ -55,7 +55,7 @@ check-quick: $(VENV)/.installed
 	ansible-playbook -i lab/inventory.yml tests/render-scripts.yml -e render_dir="$$work/scripts/lab" >/dev/null; \
 	echo "--- shellcheck"; \
 	find "$$work/scripts" -name '*.sh' -print0 | xargs -0 $(TOOLS)/shellcheck; \
-	$(TOOLS)/shellcheck -x lab/scenarios/*.sh lab/scenarios/remote/*.sh scripts/*.sh tests/check-disk-layout.sh .githooks/pre-commit; \
+	$(TOOLS)/shellcheck -x lab/scenarios/*.sh lab/scenarios/remote/*.sh lab/files/*.sh scripts/*.sh tests/check-disk-layout.sh .githooks/pre-commit; \
 	echo "--- ruff"; \
 	$(TOOLS)/ruff check --no-cache .
 
@@ -82,21 +82,12 @@ lab-up: require-layout
 	@test -f "$(SSH_PUBKEY)" || { echo "ERROR: $(SSH_PUBKEY) not found. Run: ssh-keygen -t ed25519"; exit 1; }
 	@$(MULTIPASS) info family-cloud >/dev/null 2>&1 || $(MULTIPASS) launch 26.04 --name family-cloud --cpus 2 --memory 4G --disk 25G
 	@$(MULTIPASS) info backup >/dev/null 2>&1 || $(MULTIPASS) launch 26.04 --name backup --cpus 1 --memory 1G --disk 10G
-	@key="$$(cat "$(SSH_PUBKEY)")"; \
+	@set -e; key="$$(cat "$(SSH_PUBKEY)")"; \
 	for vm in family-cloud backup; do \
 	  echo "--- $$vm: wait for the first-boot setup, add the SSH key"; \
-	  status=""; \
-	  for i in $$(seq 1 60); do \
-	    status=$$($(MULTIPASS) exec $$vm -- cloud-init status </dev/null 2>/dev/null | awk '/^status:/ {print $$2}'); \
-	    case "$$status" in done|degraded*|error) break ;; esac; \
-	    sleep 5; \
-	  done; \
-	  case "$$status" in done|degraded*) ;; *) echo "ERROR: cloud-init on $$vm: $${status:-no answer}"; exit 1 ;; esac; \
-	  $(MULTIPASS) exec $$vm -- bash -c "grep -qxF '$$key' ~/.ssh/authorized_keys || echo '$$key' >> ~/.ssh/authorized_keys" </dev/null; \
-	  ip=$$($(MULTIPASS) info $$vm | awk '/IPv4/ {print $$2; exit}' | tr -d '\r'); \
-	  ssh -o StrictHostKeyChecking=accept-new -o BatchMode=yes ubuntu@"$$ip" true; \
+	  $(MULTIPASS) exec $$vm -- bash -s -- "$$key" < lab/files/first-boot.sh; \
 	done
-	@$(MAKE) --no-print-directory lab-prepare
+	@ANSIBLE_SSH_COMMON_ARGS="-o StrictHostKeyChecking=accept-new" $(MAKE) --no-print-directory lab-prepare
 
 lab-prepare:
 	@mkdir -p lab/.state

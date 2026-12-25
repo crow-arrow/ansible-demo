@@ -50,6 +50,14 @@
       See journalctl -u restore-drill.
     success_msg: "OK: the orchestrator run handed the cold disk off to the restore drill, and restore-drill.yml waited for it"
 
+- name: Check the restore drill measured the restore rate of every repository
+  ansible.builtin.assert:
+    that:
+      - restore_drill_log.stdout is search(item ~ '[:] restored [0-9]+ MB in [0-9]+[.][0-9] s, [0-9]+[.][0-9] GB/h')
+    fail_msg: "The restore drill log has no restore rate for {{ item }}. See journalctl -u restore-drill."
+    success_msg: "OK: the restore drill measured the restore rate of {{ item }}"
+  loop: "{{ backrest_repos | map(attribute='id') | list }}"
+
 - name: Wait for the restore drill start and success pings
   ansible.builtin.command: cat {{ lab_sink_log }}
   register: lab_sink

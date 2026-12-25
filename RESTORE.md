@@ -279,12 +279,12 @@ not change `immich_version` before the end of the restore.
    ```
 
 3. Verify: the restore drill passes for each repository of your disk layout: `remote-b`
-   and `cold-c` in `full`.
+   and `cold-c` in `full`. The log shows the restore rate of each repository in GB/h.
 4. Detach the cold disk.
 5. Verify: in Healthchecks, all monitored jobs are up.
 6. Verify: the next `nightly-b` sends a success.
 7. Write the result in `inventories/prod/restore-log.md`: the date, the scenario, the
-   data volume and the time of each step.
+   data volume, the time of each step and the restore rates from step 3.
 
 ### P7. Prepare a new cold disk
 

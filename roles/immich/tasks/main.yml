@@ -65,6 +65,17 @@
   register: immich_compose
   tags: [immich]
 
+- name: Download the Immich images
+  community.docker.docker_compose_v2_pull:
+    project_src: "{{ immich_project_dir }}"
+    policy: missing
+  register: immich_pull
+  until: immich_pull is succeeded
+  retries: "{{ immich_pull_retries }}"
+  delay: "{{ immich_pull_delay }}"
+  no_log: true
+  tags: [immich]
+
 - name: Start Immich
   community.docker.docker_compose_v2:
     project_src: "{{ immich_project_dir }}"
@@ -72,10 +83,6 @@
     pull: missing
     remove_orphans: true
     recreate: "{{ 'auto' if (immich_env.changed or immich_compose.changed) else 'never' }}"
-  register: immich_start
-  until: immich_start is succeeded
-  retries: 3
-  delay: 10
   no_log: true
   tags: [immich]
 

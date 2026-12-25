@@ -32,5 +32,10 @@ immich_port: 2283
 # Face and object recognition. Needs about 2 GB RAM more; off on small hosts.
 immich_machine_learning_enabled: true
 
+# Tries to download the images, and the seconds between them. The registry can
+# refuse downloads for a short time.
+immich_pull_retries: 10
+immich_pull_delay: 30
+
 immich_ready_retries: 60
 immich_ready_delay: 5

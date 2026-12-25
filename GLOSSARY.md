@@ -169,7 +169,7 @@ The time from the start of a restore until the family can use the photo service 
 _Avoid_: downtime, recovery time
 
 **Restore rate**:
-How fast one repository gives back data during a restore, in gigabytes per hour. Each repository has its own restore rate.
+How fast one repository gives back data during a restore, in gigabytes per hour. Each repository has its own restore rate. The restore drill measures it on a sample, the full restore on the whole snapshot.
 _Avoid_: speed, throughput
 
 **Fixed restore time**:

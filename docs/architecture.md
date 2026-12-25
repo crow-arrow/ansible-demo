@@ -46,6 +46,16 @@ as failed. The orchestrator timer does not make up a run missed while the host w
 the cold disk is attached only on Saturdays, so a late run would fail; Healthchecks
 reports the miss.
 
+For each repository the drill runs `restic check`, reads a random part of the data
+(`restore_drill_sample_percent`), restores a random sample of files
+(`restore_drill_sample_mb`, 1 GB) with the newest database dump, compares the files with the
+originals and loads the dump into a throwaway postgres. It measures the restore rate of the
+sample and sends it to Healthchecks with the success report, for example
+`cold-c: restored 1000 MB in 24.0 s, 150.0 GB/h.` (example values). The RTO uses this rate
+([restore-notes.md](restore-notes.md#rto-and-rpo)). Before the restore the drill checks that
+`restore_drill_tmp_dir` has room for the sample and 1 GB more. If not, it fails and changes
+nothing.
+
 Without a cold disk (`remote_only`) nothing hands off. There `restore-drill-due.timer`
 checks every Sunday at 05:00 (`restore_drill_on_calendar`) whether the drill is due, with
 the same drill interval, and starts it only then; a failed drill runs again the next
