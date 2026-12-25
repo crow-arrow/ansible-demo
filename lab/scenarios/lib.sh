@@ -21,6 +21,26 @@ report_error() {
 set -E
 trap 'report_error $? $LINENO' ERR
 
+ssh_socket_dir=$(mktemp -d /tmp/lab-ssh.XXXXXX)
+trap 'close_ssh_connections; rm -rf -- "$ssh_socket_dir"' EXIT
+ssh_options=(
+  -o BatchMode=yes
+  -o ControlMaster=auto
+  -o ControlPersist=60s
+  -o "ControlPath=$ssh_socket_dir/%C"
+  -o ServerAliveInterval=15
+  -o ServerAliveCountMax=4
+)
+
+close_ssh_connections() {
+  local socket
+  for socket in "$ssh_socket_dir"/*; do
+    if [[ -S $socket ]]; then
+      ssh -o "ControlPath=$socket" -O exit lab 2>/dev/null || true
+    fi
+  done
+}
+
 vm_ip() {
   multipass info "$1" | awk '/IPv4/ {print $2; exit}' | tr -d '\r'
 }
@@ -34,12 +54,13 @@ refresh_ips() {
 on_vm() {
   local vm=$1 script=$2
   shift 2
-  ssh -o BatchMode=yes "ubuntu@$(vm_ip "$vm")" "sudo bash -s --$(printf ' %q' "$@")" \
+  # shellcheck disable=SC2029
+  ssh "${ssh_options[@]}" "ubuntu@$(vm_ip "$vm")" "sudo bash -s --$(printf ' %q' "$@")" \
     < "$scenarios_dir/remote/$script"
 }
 
 copy_secret_to_vm() {
-  ssh -o BatchMode=yes "ubuntu@$(vm_ip "$1")" \
+  ssh "${ssh_options[@]}" "ubuntu@$(vm_ip "$1")" \
     'f=$(sudo mktemp /var/tmp/lab-secret.XXXXXX); sudo tee "$f" >/dev/null; echo "$f"'
 }
 
@@ -86,6 +107,7 @@ lose_vm() {
   local ip
   ip=$(vm_ip "$1")
   ssh-keygen -R "$ip" >/dev/null 2>&1 || true
+  close_ssh_connections
   multipass delete --purge "$1"
   log "$1 is lost"
 }

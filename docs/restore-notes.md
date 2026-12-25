@@ -225,3 +225,4 @@ Preliminary values: the time of the commands, without the time to read and type 
 | 2026-12-24 | A start of the family cloud host without the data disk, on Ubuntu 26.04 | - | - | - | Pass (`make lab-boot-without-data-disk`), 8 min. |
 | 2026-12-24 | Disk layouts `remote_only` and `cold_only`, on Ubuntu 26.04 | 318 MiB | - | - | Pass. In both the second deploy changes nothing. After each, the lab rebuilt as `full` passes `make lab-test`. |
 | 2026-12-24 | Plain restic, no Ansible, on Ubuntu 26.04 | 318 MiB | - | 2 s for each repository | Pass. restic 0.18.1 of apt restores `remote-b` on the backup server as the user `restic`, and `cold-c` from the cold disk. sha256 of the sample photos identical. |
+| 2026-12-24 | A start of the family cloud host without the data disk, with the shared SSH connection | - | - | - | Pass (`make lab-boot-without-data-disk`), 9 min. The shared connection survives both reboots. |
