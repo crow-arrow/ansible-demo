@@ -52,6 +52,10 @@ late, before the alert.
 | `restore-drill` | Simple: every 28 days | 1 day | the restore drill, after every fourth orchestrator run |
 | `full-restore` | Simple: every 365 days | 30 days | the admin, at the end of a [full restore](../RESTORE.md#full-restore) |
 
+The success report of `restore-drill` holds the restore rate of each repository in GB/h. A
+rate that falls from drill to drill can be an early sign of a failing disk or a slow network;
+there is no alert for it.
+
 The schedules match the example inventory and the role defaults. Change them here when
 you change `backrest_plans`, `backrest_orchestrator_on_calendar`, `backup_server_*_schedule`
 or `restore_drill_interval_days`.

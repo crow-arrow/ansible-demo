@@ -7,8 +7,12 @@
 
 # Share of the repository data that 'restic check' reads.
 restore_drill_sample_percent: 5
-# Files of the latest snapshot to restore and compare. 0: every file.
-restore_drill_sample_files: 20
+# Size of the random sample of the latest snapshot, in MB (10^6 bytes), to
+# restore and compare. The restore of the sample is timed: its rate in GB/h
+# goes to the log and to the success report. A smaller sample measures mostly
+# the start of restic. A snapshot smaller than the sample is restored whole.
+# 0: every file. restore_drill_tmp_dir needs room for it.
+restore_drill_sample_mb: 1000
 # Repositories to drill, by id.
 restore_drill_repos: "{{ backrest_repos | map(attribute='id') | list }}"
 # The path the backup plans save: where the originals are.

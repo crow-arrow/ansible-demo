@@ -13,8 +13,9 @@ host cannot delete, and restores from the backups on a schedule to prove that th
 - **A stolen host cannot destroy its backups.** The backup server accepts new snapshots and refuses
   to delete them. Retention runs on the server itself, out of reach of the family cloud host.
 - **A backup counts only after a restore.** Every fourth week the restore drill reads part of both
-  repositories, compares restored files with the originals and loads the database dump into a
-  throwaway postgres ([ADR 0001](docs/adr/0001-restore-drill-runs-by-handoff.md)).
+  repositories, compares restored files with the originals, measures how fast they come back and
+  loads the database dump into a throwaway postgres
+  ([ADR 0001](docs/adr/0001-restore-drill-runs-by-handoff.md)).
 - **The services are not on the internet.** Immich, rest-server and the admin UIs answer on the
   Netbird overlay only ([ADR 0004](docs/adr/0004-admin-uis-reach-the-overlay-through-systemd-socket-proxyd.md)).
 - **Each problem reaches a person once.** Healthchecks reports failed jobs and silent hosts, the

@@ -40,6 +40,18 @@ RTO:
 | The backup server is lost | Immich keeps working. A new `remote-b` after `T_5 + V / U_B` |
 | The cold disk fails | Immich keeps working. A new `cold-c` after `T_6 + V / W_C` |
 
+The data part is a size divided by a rate. Use the same units for both: the size in GB
+(10^9 bytes), the restore rate in GB/h. The result is in hours. For example, 500 GB at
+100 GB/h takes 5 hours. This is an example, not a measured rate.
+
+To calculate the RTO of your hosts:
+
+1. Get `V` on the family cloud host: `sudo du -s --si /mnt/data`.
+2. Get `R_B` and `R_C` from the latest restore drill. They are in its success report in
+   Healthchecks and in its log: `sudo journalctl -u restore-drill | grep GB/h`.
+3. Take the fixed restore time of the scenario from the [lab log](#lab-log), or from
+   `inventories/prod/restore-log.md` if you have a run on your hosts.
+
 ### Parameters
 
 The values are from the lab only: two VMs on one computer, loop files as disks. They are
@@ -52,11 +64,11 @@ preliminary until a run on real hosts. The values of your hosts are in
 | `G_B` | Grace of `nightly-b` in Healthchecks | 2 h | [alerts.md](alerts.md#healthchecks-setup-manual) |
 | `I_C` | Interval of `weekly-c` | 7 days | `backrest_orchestrator_on_calendar` |
 | `G_C` | Grace of `weekly-c` in Healthchecks | 4 h | [alerts.md](alerts.md#healthchecks-setup-manual) |
-| `V` | Size of the data disk contents | 560 MiB | `du -sh /mnt/data` |
+| `V` | Size of the data disk contents | 560 MiB | `du -s --si /mnt/data` |
 | `v` | Size of the deleted photos | not measured | |
 | `dV` | Data changed since the latest `cold-c` snapshot: up to one week of uploads | not measured | |
-| `R_B` | Restore rate of `remote-b` | 560 MiB in 2 s, not representative | full restore, restore drill |
-| `R_C` | Restore rate of `cold-c` | 549 MiB in 2 s, not representative | restore drill |
+| `R_B` | Restore rate of `remote-b` | 224 to 370 GB/h, not representative | restore drill, full restore |
+| `R_C` | Restore rate of `cold-c` | 278 to 596 GB/h, not representative | restore drill |
 | `U_B` | Upload rate to the backup server, with `--limit-upload` | 560 MiB in 8 s, no limit in the lab | first `nightly-b` |
 | `W_C` | Backup rate to the cold disk | 560 MiB in 15 s | first orchestrator run |
 | `T_1` ... `T_6` | Fixed restore time of scenarios 1 to 6 | see the [lab log](#lab-log) | lab run of the scenario |
@@ -66,6 +78,18 @@ preliminary until a run on real hosts. The values of your hosts are in
 - **Formulas, not numbers.** The fixed restore time does not change when the library grows.
   The data part does. The lab measures the fixed restore time. The restore drill and the
   full restore on the real hosts measure the restore rate.
+- **How the drill measures the restore rate.** Every restore drill restores a random sample
+  of the latest snapshot from each repository, 1 GB by default (`restore_drill_sample_mb`),
+  and measures only the time of `restic restore`. The list of files is loaded before that,
+  and the files of a repository on a local disk are dropped from the page cache, so the
+  drill reads the disk and not the memory. A snapshot smaller than the sample is restored
+  whole.
+- **Limits of the measured rate.** The start of restic is part of the time, so a small
+  sample gives a rate that is too low. The sample goes to the system disk
+  (`restore_drill_tmp_dir`), not to the data disk: a slower data disk makes a real restore
+  slower. The page cache of the backup server is not dropped, so `remote-b` can look faster
+  than its disk. The [full restore](../RESTORE.md#full-restore) measures the whole snapshot
+  once a year. If the two rates differ, use the lower one.
 - **RPO includes the alert.** A failed `nightly-b` does not lose data at once. The RPO
   grows every day until the alert comes. So the RPO is the interval of the plan plus the
   grace in Healthchecks.
@@ -232,3 +256,10 @@ Preliminary values: the time of the commands, without the time to read and type 
 | 2026-12-25 | 6. The cold disk fails, with the shorter RESTORE.md | 336 MiB | about 1.5 min | P7 1 s, `restic init` 3 s, orchestrator run 14 s | Pass. 7 min with `make lab-test`. |
 | 2026-12-25 | 3. The family cloud host is lost, with the shorter RESTORE.md | 336 MiB | about 4 min, of it 2.5 min deploy | `remote-b` 2 s, database 16 s, orchestrator run 20 s | Pass. Run from rolled-back VMs, 4 min, then `make lab-test`. Two earlier runs stopped at `Start Immich`: the image registry refused a download with a retry delay below 1 ms. The `immich` role now tries the start again. An earlier `make lab-scenario-3` passed all restore steps, and its final check failed on a stale UUID in udev after the lab gave disk A its fixed UUID back. The lab script now makes udev read the disk again. |
 | 2026-12-24 | A start of the family cloud host without the data disk, with the shared SSH connection | - | - | - | Pass (`make lab-boot-without-data-disk`), 9 min. The shared connection survives both reboots. |
+| 2026-12-25 | The restore drill measures the restore rate (`make lab-test`) | not measured | - | - | Pass. Each drill restores a random sample of 100 to 130 MB per repository and reports its rate; the check finds a rate for `remote-b` and `cold-c`. The first deploy failed: the clocks of both VMs were 9 h 42 min slow after a sleep of the Mac, and apt refused package lists from the future. `chronyc makestep` on both VMs corrected them. |
+| 2026-12-25 | 2. The data disk fails, with the measured restore rate | 390 MiB | about 1 min | `make lab-new-disk DISK=...` 9 s, `cold-c` 1 s, then `remote-b` 1 s, database 26 s | Pass. Drill: `cold-c` 277.5 GB/h, `remote-b` 223.8 GB/h. 8 min with `make lab-test`. |
+| 2026-12-25 | 3. The family cloud host is lost, with the measured restore rate | 390 MiB | about 4 min, of it 3 min deploy | `remote-b` 2 s, database 21 s, orchestrator run 20 s | Pass. Drill: `cold-c` 522.8 GB/h, `remote-b` 262.8 GB/h. 15 min with the new VM and `make lab-test`. |
+| 2026-12-25 | 5. The backup server is lost, with the measured restore rate | 407 MiB | about 2 min plus the new VM | P5 with the new disk 100 s, first `nightly-b` 8 s | Pass. Drill: `cold-c` 573.2 GB/h, `remote-b` 314.9 GB/h. 13 min with the new VM and `make lab-test`. |
+| 2026-12-25 | 6. The cold disk fails, with the measured restore rate | 425 MiB | about 1.5 min | P7 under 1 s, `restic init` 3 s, orchestrator run 15 s | Pass. Drill: `cold-c` 482.7 GB/h, `remote-b` 358.7 GB/h. 9 min with `make lab-test`. |
+| 2026-12-25 | 4. The family cloud host is compromised, with the measured restore rate | 318 MiB | about 5 min plus the new VM | deploy 174 s, `remote-b` 2 s, database 26 s | Pass. Drill: `cold-c` 349.9 GB/h, `remote-b` 304.8 GB/h. 21 min with new VMs at the end. Two earlier runs stopped before the drill: the image registry refused the Immich download in all tries of the role, then ufw on the backup VM refused an SSH connection of `make lab-up` (more than 6 in 30 s). |
+| 2026-12-25 | A rebuild while the image registry does not answer (`make lab-rebuild lab-run lab-test`) | not measured | - | - | Pass. `ghcr.io` was unreachable from the new family cloud host until 45 s after the Immich compose file was there: the step `Download the Immich images` failed twice, then went on by itself; the second deploy changes nothing. `make lab-up` now opens two SSH connections to each VM in place of four, so it stays below the ufw limit. |

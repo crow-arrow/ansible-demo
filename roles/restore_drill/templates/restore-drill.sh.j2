@@ -6,7 +6,8 @@ SECRETS={{ restore_drill_secrets_dir | quote }}
 LOCK={{ restore_drill_lock | quote }}
 DATA_PATH={{ restore_drill_data_path | quote }}
 SAMPLE_PERCENT={{ restore_drill_sample_percent | int }}
-SAMPLE_FILES={{ restore_drill_sample_files | int }}
+SAMPLE_BYTES={{ (restore_drill_sample_mb | int) * 1000000 }}
+FREE_SPACE_RESERVE=1000000000
 DUMP_DIR={{ restore_drill_immich_dump_dir | quote }}
 MIN_ASSETS={{ restore_drill_min_assets | int }}
 NOTIFY={{ restore_drill_notify_command | quote }}
@@ -25,6 +26,7 @@ FAILURE=""
 LOCKED=""
 WORK=""
 LOADED=()
+RATES=()
 
 die() {
   FAILURE=$*
@@ -64,7 +66,7 @@ cleanup() {
   [[ -z "$WORK" ]] || rm -rf --one-file-system -- "$WORK"
   release_disks || status=1
   if [[ "$status" -eq 0 ]]; then
-    notify success
+    notify success "${RATES[*]}"
   else
     notify fail "${FAILURE:-exit code ${status}}"
   fi
@@ -89,11 +91,29 @@ unload_env() {
 }
 
 pick_files() {
-  "${HELPER[@]}" pick "$1" "$SAMPLE_FILES" "$DUMP_DIR"
+  "${HELPER[@]}" pick "$1" "$SAMPLE_BYTES" "$DUMP_DIR"
 }
 
 compare_files() {
   "${HELPER[@]}" compare "$1"
+}
+
+check_free_space() {
+  local dir=$1 needed=$2 free
+  free=$(df --output=avail -B1 "$dir" | tail -n 1) || die "${ID}: cannot read the free space of ${TMP_PARENT}"
+  (( free >= needed + FREE_SPACE_RESERVE )) \
+    || die "${ID}: the sample needs $((needed / 1000000)) MB and a reserve of $((FREE_SPACE_RESERVE / 1000000)) MB in ${TMP_PARENT}, only $((free / 1000000)) MB are free"
+}
+
+microseconds() { echo "${EPOCHREALTIME//[!0-9]/}"; }
+
+report_rate() {
+  local bytes=$1 elapsed_us=$2 seconds_x10 rate_x10 rate
+  seconds_x10=$((elapsed_us / 100000))
+  rate_x10=$((bytes * 36 / elapsed_us))
+  rate="${ID}: restored $((bytes / 1000000)) MB in $((seconds_x10 / 10)).$((seconds_x10 % 10)) s, $((rate_x10 / 10)).$((rate_x10 % 10)) GB/h."
+  echo "$rate"
+  RATES+=("$rate")
 }
 
 check_dump() {
@@ -129,7 +149,7 @@ check_dump() {
 }
 
 drill_repo() {
-  local dir="$WORK/$ID" snapshot dump
+  local dir="$WORK/$ID" snapshot dump bytes start
   mkdir -p "$dir"
 
   log "${ID}: check"
@@ -144,18 +164,22 @@ drill_repo() {
   [[ -n "$snapshot" ]] || die "${ID}: no snapshot of ${DATA_PATH}"
 
   log "${ID}: restore from snapshot ${snapshot:0:8}"
-  restic -r "$URI" --no-cache ls --json --recursive "$snapshot" "$DATA_PATH" >"$dir/ls.json" \
+  restic -r "$URI" --cache-dir "$dir/cache" ls --json --recursive "$snapshot" "$DATA_PATH" >"$dir/ls.json" \
     || die "${ID}: cannot list the files of the snapshot"
   pick_files "$dir" || die "${ID}: cannot pick the files to restore"
   local -a include=(--include "$DATA_PATH")
   if [[ -s "$dir/include" ]]; then
-    include=()
-    while IFS= read -r path; do
-      include+=(--include "$path")
-    done <"$dir/include"
+    include=(--include-file "$dir/include")
   fi
-  restic -r "$URI" --no-cache restore "$snapshot" --target "$dir/restore" "${include[@]}" >/dev/null \
+  bytes=$(<"$dir/bytes")
+  check_free_space "$dir" "$bytes"
+  if [[ "$URI" == /* ]]; then
+    "${HELPER[@]}" uncache "$URI" || die "${ID}: cannot drop the repository from the page cache"
+  fi
+  start=$(microseconds)
+  restic -r "$URI" --cache-dir "$dir/cache" restore "$snapshot" --target "$dir/restore" "${include[@]}" >/dev/null \
     || die "${ID}: restore failed"
+  report_rate "$bytes" "$(( $(microseconds) - start ))"
   compare_files "$dir" || die "${ID}: restored files do not match the originals"
 
   dump=$(<"$dir/dump")
