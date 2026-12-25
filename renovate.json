@@ -6,6 +6,7 @@
     "group:allNonMajor"
   ],
   "automerge": false,
+  "semanticCommits": "enabled",
   "customManagers": [
     {
       "customType": "regex",
@@ -83,6 +84,14 @@
     }
   ],
   "packageRules": [
+    {
+      "description": "A program or image that a role installs changes a host, so its update makes a release",
+      "matchFileNames": [
+        "roles/**"
+      ],
+      "semanticCommitType": "deps",
+      "semanticCommitScope": null
+    },
     {
       "description": "The commit SHA of the GitHub Actions goes into the shared pull request too",
       "groupName": "all non-major dependencies",

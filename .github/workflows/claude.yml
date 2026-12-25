@@ -18,10 +18,13 @@ env:
     This is a public Ansible repository.
     Write everything in English: files, commits, pull requests and comments, also when you are asked in another language.
     Do not write comments in code, except a short comment for each variable in role defaults and tool directives.
-    Do not use emoji or decorative Unicode in files.
+    Do not use emoji or decorative Unicode in files, except in CHANGELOG.md, which release-please writes: never edit that file.
     Never write a secret, a real IP address, a hostname or an email into a file, a commit or a comment.
     Every task that handles a secret has no_log: true. Never disable a check to make something pass.
     Pin container images by digest and downloads by checksum.
+    Write commit messages and titles of pull requests as Conventional Commits, type(scope): summary, as docs/releases.md describes.
+    Use deps for a new version of a program that a role installs, and put ! before the colon if the owner of a host has to do something by hand.
+    Never change the version, the manifest of release-please or a tag.
     Do not add Co-Authored-By or Generated with lines.
     Molecule tests only the roles base, docker, backup_server, backrest and beszel.
     The lab runs on local virtual machines that you cannot reach: say in your reply what still has to be tested there.
