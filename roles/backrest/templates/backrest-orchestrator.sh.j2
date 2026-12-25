@@ -34,6 +34,7 @@ COLD_MOUNTS=(
 
 MOUNTED_BY_US=()
 FAILURE=""
+SKIPPED_FILES=""
 
 die() {
   FAILURE=$*
@@ -191,6 +192,21 @@ wait_plan_idle() {
   die "plan ${PLAN} still busy after ${STEP_TIMEOUT}s"
 }
 
+check_backup() {
+  local since_ms=$1 status
+  status=$(api GetOperations "{\"selector\":{\"planId\":\"${PLAN}\"},\"lastN\":\"20\"}" \
+    | "${API_JSON[@]}" backup-status "$since_ms") \
+    || die "cannot read the backup status of plan ${PLAN}"
+  case "$status" in
+    STATUS_SUCCESS) ;;
+    STATUS_WARNING)
+      SKIPPED_FILES=1
+      echo "WARNING: backrest-orchestrator: the backup skipped files, the run will be reported as failed" >&2
+      ;;
+    *) die "the backup of plan ${PLAN} ended with ${status}" ;;
+  esac
+}
+
 repo_task() {
   local task=$1 id status deadline
   id=$(api DoRepoTask "{\"repoId\":\"${REPO}\",\"task\":\"${task}\"}" | "${API_JSON[@]}" operation-id) \
@@ -247,8 +263,10 @@ wait_for_api
 mount_required
 
 log "backup"
+backup_since_ms=$(date +%s%3N)
 api Backup "{\"value\":\"${PLAN}\"}" >/dev/null
 wait_plan_idle
+check_backup "$backup_since_ms"
 
 if [[ "$PRUNE" == "true" ]]; then
   log "prune"
@@ -260,5 +278,7 @@ if check_due; then
   repo_task TASK_CHECK
   touch "${STATE_DIR}/last-check-${REPO}"
 fi
+
+[[ -z "$SKIPPED_FILES" ]] || die "the backup skipped files (completed with warnings), see the Backrest UI"
 
 log "plan=${PLAN} finished ok"

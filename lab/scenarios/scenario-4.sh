@@ -7,7 +7,7 @@ log "RESTORE.md scenario 4: the family cloud host is compromised"
 password_file=$(lab_test_password | copy_secret_to_vm family-cloud)
 on_vm family-cloud compromise-host.sh "$password_file"
 
-log "scenario 4 steps 4 to 10: new secrets, the key of remote-b, the snapshot to restore"
+log "scenario 4 steps 1 and 4 to 10: the prune job, new secrets, the key of remote-b, the snapshot to restore"
 password_file=$(sed -n 's/^lab_test_password: "\(.*\)"$/\1/p' "$rotated" | copy_secret_to_vm backup)
 on_vm_result backup rotate-remote-b-key.sh "$password_file"
 snapshot=$vm_result

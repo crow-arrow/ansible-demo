@@ -38,9 +38,8 @@ for repo in "${REPOS[@]}"; do
   if [[ "$MODE" == "prune" ]]; then
     restic -r "$path" --password-file "$password_file" --retry-lock 30m \
       forget --prune \
-      --keep-daily {{ backup_server_forget_daily | int }} \
-      --keep-weekly {{ backup_server_forget_weekly | int }} \
-      --keep-monthly {{ backup_server_forget_monthly | int }} \
+      --keep-within {{ backup_server_forget_within | quote }} \
+      --keep-within-monthly {{ backup_server_forget_within_monthly | quote }} \
       || { echo "ERROR: forget/prune failed for ${repo}"; status=1; failed+=("$repo"); }
   else
     restic -r "$path" --password-file "$password_file" --retry-lock 30m \

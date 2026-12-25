@@ -4,6 +4,9 @@ password_file=$1
 trap 'rm -f -- "$password_file"' EXIT
 chown restic "$password_file"
 
+echo "=== $(date +%T) scenario 4 step 1: stop the prune job"
+systemctl stop backup-server-prune.timer backup-server-maintenance@prune.service
+
 sudo -u restic bash -s -- "$password_file" <<'AS_RESTIC'
 set -euo pipefail
 echo "=== $(date +%T) scenario 4 step 5: the new password of remote-b"

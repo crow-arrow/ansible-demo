@@ -174,6 +174,12 @@ What to expect:
   the system disk and the `immich` check alerts. Then it puts the disk back, reboots,
   checks that Immich answers again and ends with `make lab-test`. About 10 minutes.
 
+- `make lab-retention-attack` adds empty snapshots with chosen times to `remote-b`, as a
+  compromised family cloud host could, runs the weekly prune and checks that the real
+  snapshots are still there. Then it puts the repository back. Under a minute.
+- `make lab-partial-cold-backup` gives Backrest a photo it cannot read and checks that
+  `nightly-b` and `weekly-c` both report a failure. Under a minute.
+
 ### 3. Clean up
 
 ```bash

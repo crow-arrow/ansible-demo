@@ -509,7 +509,13 @@ overlay address, port 9898.
 
 ## 4. The family cloud host is compromised
 
-1. Disconnect the host from the network. Do not log in to it.
+1. Disconnect the host from the network. Do not log in to it. On the backup server, stop the
+   weekly deletion of old snapshots:
+
+   ```bash
+   sudo systemctl stop backup-server-prune.timer backup-server-maintenance@prune.service
+   ```
+
 2. In the Netbird dashboard, delete the peer of the host.
 3. Revoke the setup key in the Netbird dashboard.
 4. Make new values for these secrets. Put them into the vault:
@@ -556,7 +562,10 @@ overlay address, port 9898.
    restic diff <older ID> <newer ID> --password-file "$work/new"
    ```
 
-10. Write down the snapshot ID. Leave the shell.
+10. Write down the snapshot ID. [P5](#p5-run-the-playbook-on-both-hosts) starts the deletion of
+    old snapshots again, and it keeps every snapshot of the last 90 days. If your snapshot is
+    older, delete all later ones now, so they cannot push it out:
+    `restic forget <later IDs> --password-file "$work/new"`. Leave the shell.
 11. Treat the cold disk as suspect. Do not attach it to any host.
 12. Do [scenario 3](#3-the-family-cloud-host-is-lost), with these changes:
     - Install a new system disk. Do not keep the old one: with its old Immich database
@@ -575,7 +584,7 @@ In the `cold_only` disk layout, the cold disk is the only copy. The host had its
 mounted it every week, so an attacker could change or forget its snapshots. These steps are
 different:
 
-- Skip steps 5 to 10. Do not attach the cold disk to the compromised host. Attach it to
+- There is no backup server: skip its part of step 1 and steps 5 to 10. Do not attach the cold disk to the compromised host. Attach it to
   the rebuilt host.
 - In step 12, restore from `cold-c` in [P2](#p2-restore-the-data-disk). Use the ID of the last
   snapshot before the compromise in place of `latest`: find it with `"$RESTIC" snapshots`
