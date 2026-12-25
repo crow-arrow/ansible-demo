@@ -4,9 +4,8 @@
 The repository guid belongs to Backrest: it sets the guid when it initializes
 or first opens a repository. A repository without a guid in Ansible keeps the
 guid Backrest already stored for that id, and is left without one otherwise.
-A repository that has a guid is already initialized, so autoInitialize is
-dropped for it: Backrest rejects a config that sets both. The multihost
-identity is left in place so a later run does not replace the instance key.
+The multihost identity is left in place so a later run does not replace the
+instance key.
 """
 
 import argparse
@@ -58,13 +57,11 @@ def fill_guids(desired, current):
     existing = {
         repo.get("id"): repo.get("guid")
         for repo in current.get("repos", [])
-        if repo.get("id") and repo.get("guid") and not repo.get("autoInitialize")
+        if repo.get("id") and repo.get("guid")
     }
     for repo in desired.get("repos", []):
         if not repo.get("guid"):
             repo["guid"] = existing.get(repo.get("id"), "")
-        if repo["guid"]:
-            repo.pop("autoInitialize", None)
     return desired
 
 

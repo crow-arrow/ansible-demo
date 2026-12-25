@@ -13,7 +13,7 @@ provisioner:
         backrest_repos:
           - id: local
             uri: /srv/restic/local
-            password: molecule-test-repository
+            password: "molecule-test-${repository}"
         backrest_plans:
           - id: etc
             repo: local

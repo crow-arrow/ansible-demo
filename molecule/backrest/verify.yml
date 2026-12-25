@@ -54,6 +54,13 @@
       delay: 2
       no_log: true
 
+    - name: Open the repository with the password of the inventory
+      ansible.builtin.command: /var/lib/backrest/data/restic -r /srv/restic/local --no-cache --no-lock snapshots
+      environment:
+        RESTIC_PASSWORD: "{{ backrest_repos[0].password }}"
+      no_log: true
+      changed_when: false
+
     - name: Read the mode of the config
       ansible.builtin.stat:
         path: /var/lib/backrest/config.json
