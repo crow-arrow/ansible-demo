@@ -1,6 +1,6 @@
 ansible-core==2.22.*
 ansible-lint==26.11.*
-shellcheck-py==0.11.0.1
+shellcheck-py==0.12.0.1
 ruff==0.17.*
 molecule==26.12.*
 requests==2.34.*
