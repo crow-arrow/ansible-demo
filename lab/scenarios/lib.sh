@@ -113,15 +113,37 @@ lose_vm() {
 }
 
 rebuild_lab_vms() {
-  make --no-print-directory lab-up
+  with_own_fds make --no-print-directory lab-up
   refresh_ips
+}
+
+new_cold_disk() {
+  log "scenario 6 step 2: P7 on the new cold disk"
+  on_vm family-cloud replace-disk.sh c /mnt/backup-c
+  on_vm_result family-cloud prepare-cold-disk.sh lab-disk-c
+  log "scenario 6 step 3: the new UUID in disk_c_uuid"
+  printf 'disk_c_uuid: %s\n' "$vm_result" > "$run_dir/overrides.yml"
+  log "scenario 6 steps 4 to 6: the repository cold-c and its ID"
+  on_vm_result family-cloud init-cold-c.sh
+  printf '%s\n' "$vm_result" > lab/.state/cold-c.guid
+  log "scenario 6 step 7, P5"
+  playbook family-cloud.yml --flush-cache "$@" -e @"$run_dir/overrides.yml"
+}
+
+log_data_volume() {
+  echo "DATA volume: $(ssh "${ssh_options[@]}" "ubuntu@$LAB_IP" sudo du -sh --apparent-size /mnt/data | cut -f1)"
+}
+
+log_done() {
+  log "DONE: $(basename "$0" .sh) passed in $(( $(date +%s) - scenario_start ))s, log in $run_dir"
 }
 
 finish() {
   log "back to the lab baseline: deploy without overrides, then make lab-test"
   playbook family-cloud.yml
+  log_data_volume
   with_own_fds make --no-print-directory lab-test
-  log "DONE: $(basename "$0" .sh) passed in $(( $(date +%s) - scenario_start ))s, log in $run_dir"
+  log_done
 }
 
 refresh_ips

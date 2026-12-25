@@ -154,9 +154,9 @@ What to expect:
   cold-c`. It takes a few minutes: the alerts come after the agent has been down a minute.
 - `make lab-verify` runs only the scenarios and the restore drill again, without the
   second deploy.
-- `make lab-scenario-2`, `-3`, `-5` and `-6` run a restore scenario of
-  [RESTORE.md](../RESTORE.md) in the lab: they make the failure (a new empty disk, a lost
-  VM), run the steps of the scenario, put the lab back to its fixed disk UUIDs and end
+- `make lab-scenario-1` to `make lab-scenario-6` run a restore scenario of
+  [RESTORE.md](../RESTORE.md) in the lab: they make the failure (deleted photos, a new empty
+  disk, a lost VM), run the steps of the scenario, put the lab back to its baseline and end
   with `make lab-test`. The scripts are in `lab/scenarios/`, the logs in
   `lab/.state/scenarios/`. Each takes 5 to 15 minutes. When a step in RESTORE.md
   changes, change its script in the same commit.

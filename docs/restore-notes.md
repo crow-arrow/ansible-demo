@@ -171,7 +171,7 @@ playbook. These items are lost:
   tunnel.
 - The browser steps of scenario 1: the Immich trash, the upload in the web UI and the
   albums. The lab did these steps with the Immich API.
-- The Immich CLI in step 18 of scenario 1. The lab uploaded with the same API and an
+- The Immich CLI in step 12 of scenario 1. The lab uploaded with the same API and an
   upload-only API key of the owner, with `curl`.
 - In scenario 4: the Netbird steps, and the rotation of the sudo password and of the Beszel,
   AmneziaWG and Healthchecks secrets.
@@ -225,4 +225,10 @@ Preliminary values: the time of the commands, without the time to read and type 
 | 2026-12-24 | A start of the family cloud host without the data disk, on Ubuntu 26.04 | - | - | - | Pass (`make lab-boot-without-data-disk`), 8 min. |
 | 2026-12-24 | Disk layouts `remote_only` and `cold_only`, on Ubuntu 26.04 | 318 MiB | - | - | Pass. In both the second deploy changes nothing. After each, the lab rebuilt as `full` passes `make lab-test`. |
 | 2026-12-24 | Plain restic, no Ansible, on Ubuntu 26.04 | 318 MiB | - | 2 s for each repository | Pass. restic 0.18.1 of apt restores `remote-b` on the backup server as the user `restic`, and `cold-c` from the cold disk. sha256 of the sample photos identical. |
+| 2026-12-24 | 1. Some photos are deleted, with `scripts/deleted-photos.sh` | 354 MiB, 3 photos, 1 album | under 1 min | find and restore 18 s | Pass (`make lab-scenario-1`), 7 min with `make lab-test`. The script lists the photos of two owners, one of them from the trash, and the deleted album. A photo whose line is deleted from the list is not restored, the others are identical. |
+| 2026-12-24 | 4. The family cloud host is compromised, with the shorter RESTORE.md | 318 MiB | about 5 min plus the new VM | deploy 152 s, `remote-b` 2 s, database 17 s | Pass (`make lab-scenario-4`), 20 min with new VMs at the end. The first run failed: rest-server reads a changed password file only every 30 s, so the old login still worked and the new one did not. The `backup_server` role now restarts rest-server when the file changes. |
+| 2026-12-24 | 2. The data disk fails, with the shorter RESTORE.md | not measured | about 1 min | `make lab-new-disk DISK=...` 8 s, `cold-c` 1 s, then `remote-b` 1 s, database 16 s | Pass. 7 min with `make lab-test`. |
+| 2026-12-25 | 5. The backup server is lost, with the shorter RESTORE.md | 318 MiB | about 2 min plus the new VM | P5 with the new disk 72 s, first `nightly-b` 7 s | Pass. 11 min with the new VM and `make lab-test`. |
+| 2026-12-25 | 6. The cold disk fails, with the shorter RESTORE.md | 336 MiB | about 1.5 min | P7 1 s, `restic init` 3 s, orchestrator run 14 s | Pass. 7 min with `make lab-test`. |
+| 2026-12-25 | 3. The family cloud host is lost, with the shorter RESTORE.md | 336 MiB | about 4 min, of it 2.5 min deploy | `remote-b` 2 s, database 16 s, orchestrator run 20 s | Pass. Run from rolled-back VMs, 4 min, then `make lab-test`. Two earlier runs stopped at `Start Immich`: the image registry refused a download with a retry delay below 1 ms. The `immich` role now tries the start again. An earlier `make lab-scenario-3` passed all restore steps, and its final check failed on a stale UUID in udev after the lab gave disk A its fixed UUID back. The lab script now makes udev read the disk again. |
 | 2026-12-24 | A start of the family cloud host without the data disk, with the shared SSH connection | - | - | - | Pass (`make lab-boot-without-data-disk`), 9 min. The shared connection survives both reboots. |

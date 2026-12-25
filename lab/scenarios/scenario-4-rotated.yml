@@ -1,0 +1,12 @@
+---
+# TEST VALUES for the throwaway lab VMs, public on purpose, like lab/group_vars.
+# Never reuse them on a real host.
+
+lab_test_password: "lab-test-password-rotated"
+immich_db_password: "labtestdbpasswordrotated"
+backup_server_users:
+  - name: family-cloud
+    password_bcrypt: "$2y$10$2ed4DrpLoxHPHN.NXA4dZeVLg/7RYCXvVURygvR2IplaotWUq8bzK"
+backrest_users:
+  - name: admin
+    password_bcrypt: "JDJ5JDEwJG1vWGx0eGhsR2JEWXBzaGFreUhRUXUuWjdKU05zZ0hJaUFzU3dmd1hITnc2UTFSYkRnbTdt"

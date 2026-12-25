@@ -72,6 +72,10 @@
     pull: missing
     remove_orphans: true
     recreate: "{{ 'auto' if (immich_env.changed or immich_compose.changed) else 'never' }}"
+  register: immich_start
+  until: immich_start is succeeded
+  retries: 3
+  delay: 10
   no_log: true
   tags: [immich]
 

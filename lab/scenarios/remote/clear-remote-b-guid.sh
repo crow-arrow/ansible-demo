@@ -1,10 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 
-echo "=== $(date +%T) scenario 5 step 7: stop Backrest"
+echo "=== $(date +%T) scenario 5 step 6: stop Backrest"
 systemctl stop backrest.service
 
-echo "=== $(date +%T) scenario 5 step 8: remove the ID of the old remote-b"
+echo "=== $(date +%T) scenario 5 step 7: remove the ID of the old remote-b"
 python3 -I - /var/lib/backrest/config.json <<'EOF'
 import json, sys
 path = sys.argv[1]

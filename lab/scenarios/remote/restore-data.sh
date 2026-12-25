@@ -2,6 +2,7 @@
 set -euo pipefail
 backup_ip=$1
 sources=$2
+snapshot=${3:-latest}
 restic_bin=/var/lib/backrest/data/restic
 cold_repo=/mnt/backup-c/restic
 remote_repo="rest:http://${backup_ip}:8000/family-cloud/"
@@ -39,26 +40,28 @@ if [[ $sources == both ]]; then
     load_repo_env cold-c
     "$restic_bin" -r "$cold_repo" snapshots --path /mnt/data </dev/null | tail -n 4
     start=$(date +%s)
-    "$restic_bin" -r "$cold_repo" restore latest:/mnt/data --path /mnt/data --target /mnt/data </dev/null
+    "$restic_bin" -r "$cold_repo" restore "$snapshot:/mnt/data" --path /mnt/data --target /mnt/data </dev/null
     echo "TIME restore-cold-c: $(( $(date +%s) - start ))s"
   )
-  echo "=== $(date +%T) P2 step 7: unmount the cold disk"
-  umount /mnt/backup-c
 else
-  echo "=== $(date +%T) P2 step 4: no snapshot on the cold disk, go to step 8"
+  echo "=== $(date +%T) P2 step 4: no snapshot on the cold disk, go to step 7"
 fi
 
-echo "=== $(date +%T) P2 steps 8 to 10: restore remote-b on top"
+echo "=== $(date +%T) P2 steps 7 to 9: restore remote-b on top"
 (
   load_repo_env remote-b
   start=$(date +%s)
-  "$restic_bin" -r "$remote_repo" restore latest:/mnt/data --path /mnt/data --target /mnt/data \
+  "$restic_bin" -r "$remote_repo" restore "$snapshot:/mnt/data" --path /mnt/data --target /mnt/data \
     --overwrite if-changed --delete </dev/null
   echo "TIME restore-remote-b: $(( $(date +%s) - start ))s"
-  echo "=== $(date +%T) P2 steps 11 and 12: sizes"
-  "$restic_bin" -r "$remote_repo" stats latest --path /mnt/data --mode restore-size </dev/null | grep 'Total Size'
+  echo "=== $(date +%T) P2 steps 10 and 11: sizes"
+  "$restic_bin" -r "$remote_repo" stats "$snapshot" --path /mnt/data --mode restore-size </dev/null | grep 'Total Size'
 )
 du -sh --apparent-size /mnt/data
+if [[ $sources == both ]]; then
+  echo "=== $(date +%T) P2 step 12: unmount the cold disk"
+  umount /mnt/backup-c
+fi
 echo "TIME P2: $(( $(date +%s) - p2_start ))s"
 
 echo "=== $(date +%T) lab only: the sample photos are identical"
