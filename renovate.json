@@ -2,7 +2,8 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended",
-    "helpers:pinGitHubActionDigests"
+    "helpers:pinGitHubActionDigests",
+    "group:allNonMajor"
   ],
   "automerge": false,
   "customManagers": [
@@ -71,22 +72,27 @@
   ],
   "packageRules": [
     {
-      "description": "One pull request for the small updates of the development tools and the CI, a new Python version comes on its own",
-      "groupName": "development tools",
+      "description": "The commit SHA of the GitHub Actions goes into the shared pull request too",
+      "groupName": "all non-major dependencies",
+      "groupSlug": "all-minor-patch",
       "matchManagers": [
-        "pip_requirements",
         "github-actions"
       ],
-      "matchDepNames": [
-        "!python"
-      ],
       "matchUpdateTypes": [
-        "minor",
-        "patch",
         "pin",
         "pinDigest",
         "digest"
       ]
+    },
+    {
+      "description": "A new Python version can break the tools, so it comes on its own",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDepNames": [
+        "python"
+      ],
+      "groupName": null
     },
     {
       "description": "The database images follow the Immich release notes, so each update waits for an approval in the dependency dashboard",
@@ -94,7 +100,8 @@
         "ghcr.io/immich-app/postgres",
         "docker.io/valkey/valkey"
       ],
-      "dependencyDashboardApproval": true
+      "dependencyDashboardApproval": true,
+      "groupName": null
     },
     {
       "description": "Stay on PostgreSQL 14 and compare the VectorChord version in the tag",
@@ -104,7 +111,7 @@
       "versioning": "regex:^(?<compatibility>14)-vectorchord(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(-pgvectors\\d+\\.\\d+\\.\\d+)?$"
     },
     {
-      "description": "The download of these programs has a checksum per CPU architecture that Renovate does not update",
+      "description": "The download of these programs has a checksum per CPU architecture that Renovate does not update, so each one comes on its own",
       "matchPackageNames": [
         "garethgeorge/backrest",
         "restic/rest-server",
@@ -112,7 +119,8 @@
       ],
       "prBodyNotes": [
         "Update the checksums in the `defaults/main.yml` of the role before the merge."
-      ]
+      ],
+      "groupName": null
     }
   ]
 }
