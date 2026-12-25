@@ -1,0 +1,126 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    "group:allNonMajor"
+  ],
+  "automerge": false,
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Version of garethgeorge/backrest in the backrest role",
+      "managerFilePatterns": [
+        "/^roles/backrest/defaults/main\\.yml$/"
+      ],
+      "matchStrings": [
+        "backrest_version: \"(?<currentValue>[^\"]+)\""
+      ],
+      "depNameTemplate": "garethgeorge/backrest",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "Version of restic/rest-server in the backup_server role",
+      "managerFilePatterns": [
+        "/^roles/backup_server/defaults/main\\.yml$/"
+      ],
+      "matchStrings": [
+        "backup_server_version: \"(?<currentValue>[^\"]+)\""
+      ],
+      "depNameTemplate": "restic/rest-server",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "Version of henrygd/beszel in the beszel role",
+      "managerFilePatterns": [
+        "/^roles/beszel/defaults/main\\.yml$/"
+      ],
+      "matchStrings": [
+        "beszel_version: \"(?<currentValue>[^\"]+)\""
+      ],
+      "depNameTemplate": "henrygd/beszel",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "Version of immich-app/immich in the immich role",
+      "managerFilePatterns": [
+        "/^roles/immich/defaults/main\\.yml$/"
+      ],
+      "matchStrings": [
+        "immich_version: \"(?<currentValue>[^\"]+)\""
+      ],
+      "depNameTemplate": "immich-app/immich",
+      "datasourceTemplate": "github-releases"
+    },
+    {
+      "customType": "regex",
+      "description": "Container images in the role defaults",
+      "managerFilePatterns": [
+        "/^roles/(amneziawg|immich)/defaults/main\\.yml$/"
+      ],
+      "matchStrings": [
+        "(?:amneziawg|immich_postgres|immich_redis)_image: \"(?<depName>[^:\"]+):(?<currentValue>[^@\"]+)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?\""
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "The commit SHA of the GitHub Actions goes into the shared pull request too",
+      "groupName": "all non-major dependencies",
+      "groupSlug": "all-minor-patch",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchUpdateTypes": [
+        "pin",
+        "pinDigest",
+        "digest"
+      ]
+    },
+    {
+      "description": "A new Python version can break the tools, so it comes on its own",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDepNames": [
+        "python"
+      ],
+      "groupName": null
+    },
+    {
+      "description": "The database images follow the Immich release notes, so each update waits for an approval in the dependency dashboard",
+      "matchPackageNames": [
+        "ghcr.io/immich-app/postgres",
+        "docker.io/valkey/valkey"
+      ],
+      "dependencyDashboardApproval": true,
+      "groupName": null
+    },
+    {
+      "description": "Stay on PostgreSQL 14 and compare the VectorChord version in the tag",
+      "matchPackageNames": [
+        "ghcr.io/immich-app/postgres"
+      ],
+      "versioning": "regex:^(?<compatibility>14)-vectorchord(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(-pgvectors\\d+\\.\\d+\\.\\d+)?$"
+    },
+    {
+      "description": "The download of these programs has a checksum per CPU architecture that Renovate does not update, so each one comes on its own",
+      "matchPackageNames": [
+        "garethgeorge/backrest",
+        "restic/rest-server",
+        "henrygd/beszel"
+      ],
+      "prBodyNotes": [
+        "Update the checksums in the `defaults/main.yml` of the role before the merge."
+      ],
+      "groupName": null
+    }
+  ]
+}
